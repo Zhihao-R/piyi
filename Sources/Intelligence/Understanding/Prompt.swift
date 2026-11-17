@@ -14,6 +14,9 @@ enum Prompt {
         var detail: String?
         var tags: [String]
 
+        /// The prompt names the key description, matching "描述": when it was caption, the model now and then wrote description anyway and the whole card failed
+        enum CodingKeys: String, CodingKey { case title, caption = "description", detail, tags }
+
         /// Key points are asked separately and filled in when they arrive
         var generated: Generated {
             Generated(title: title, caption: caption, detail: detail, tags: Array(tags.prefix(10)), summary: nil)
@@ -44,7 +47,7 @@ enum Prompt {
         另外：
         详细描述在 \(Writing.length(150))以内，只用于检索、不显示：画面里有哪些物体和人、什么场景、图中出现的文字、构图和材质；文字类写清讨论的具体话题和关键概念。
         全部用\(Writing.language)写。只输出 JSON：
-        {"title":"标题","caption":"描述","detail":"详细描述","tags":["标签"]}
+        {"title":"标题","description":"描述","detail":"详细描述","tags":["标签"]}
 
         已知信息：
         \(known.joined(separator: "\n"))

@@ -17,7 +17,7 @@ final class FakeCloud: Generation, Sendable {
         calls.withLock { $0.append(prompt) }
         if prompt.contains("判断它属于哪一种") { return #"{"choice": 1, "confidence": 0.9}"# }
         if prompt.contains("找出这篇内容的标题和正文") { return #"{"title": "兜底标题", "body": "\#(String(repeating: "正文", count: 150))"}"# }
-        return #"{"title":"假标题","caption":"假描述","detail":"假的详细描述","tags":["甲","乙"]}"#
+        return #"{"title":"假标题","description":"假描述","detail":"假的详细描述","tags":["甲","乙"]}"#
     }
 }
 
