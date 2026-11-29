@@ -9,8 +9,8 @@ class QuietLayer: CALayer {
     override func action(forKey event: String) -> CAAction? { nil }
 }
 
-/// A card: the outer layer only handles the shadow (given a shadow path, so the GPU doesn't have to work out the outline pixel by pixel); the inner layer holds the drawn bitmap and clips the rounded corners.
-/// Normally it's just an image, not a control; on hover only this one gets gently lifted.
+/// A card: the outer layer only handles the shadow (given a shadow path, so the GPU doesn't have to work out the outline pixel by pixel); the inner layer holds the drawn bitmap, clips the rounded corners, and draws a hairline.
+/// At rest it's just an image lying on the canvas, not a control, with no shadow; on hover only this one gets gently lifted, and only then does a shadow appear.
 final class CardLayer: QuietLayer {
     let content = QuietLayer()
     private(set) var item: BoardItem?
@@ -18,7 +18,10 @@ final class CardLayer: QuietLayer {
     private(set) var scale: CGFloat = 0
     /// Lifted up on hover
     private(set) var lifted = false
-    private var shadowOn = false
+    /// How the card shows depth (switched in Settings)
+    var depth = CardShape.depth { didSet { restyle() } }
+    /// The canvas's current zoom: the hairline is converted back to its on-screen width with it
+    private var scaleOnScreen: CGFloat = 0
     private var loading: Task<Void, Never>?
     /// When the next image arrives, cross-fade from the old one
     private var blends = false
@@ -29,8 +32,6 @@ final class CardLayer: QuietLayer {
 
     override init() {
         super.init()
-        shadowRadius = CardShape.shadow.radius
-        shadowOffset = CGSize(width: 0, height: CardShape.shadow.offset)
         content.masksToBounds = true
         content.contentsGravity = .resize
         content.backgroundColor = Palette.placeholder.now.cg
@@ -63,6 +64,7 @@ final class CardLayer: QuietLayer {
         guard let item else { return }
         let paper = if case .card(let card) = item.face { Palette.tint(card.tint).now } else { Palette.card.now }
         content.backgroundColor = (CardArt.reflows(item.face) ? paper : Palette.placeholder.now).cg
+        content.borderColor = Hairline.color.now.cg
     }
 
     /// The appearance switched between light and dark: the background changes immediately and the bitmap is redrawn in the new colors
@@ -83,9 +85,34 @@ final class CardLayer: QuietLayer {
         // The previewing video resizes along with the card
         previewing?.layer.frame = content.bounds
         previewing?.marks.frame = content.bounds
-        let r = radius
-        content.cornerRadius = r
-        shadowPath = CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+        content.cornerRadius = radius
+        shapeShadow()
+    }
+
+    /// The shadow follows the depth style: its shape is tucked in from the card so it only shows below
+    private func shapeShadow() {
+        let r = radius, inset = depth.inset
+        shadowPath = CGPath(roundedRect: bounds.insetBy(dx: min(inset, bounds.width / 2), dy: min(inset, bounds.height / 2)),
+                            cornerWidth: r, cornerHeight: r, transform: nil)
+        shadowRadius = depth.radius
+        shadowOffset = CGSize(width: depth.offset.x, height: depth.offset.y)
+    }
+
+    /// The depth style changed: reshape the shadow and move a lifted card to its new spot
+    private func restyle() {
+        shapeShadow()
+        shadowOpacity = liftedShadow
+        if lifted, let p = item?.placement { setAffineTransform(transform(for: p)) }
+    }
+
+    /// There's a shadow only while lifted
+    private var liftedShadow: Float { lifted ? Float(depth.opacity.now) : 0 }
+
+    /// The canvas zoom changed: keep the hairline the same width on screen instead of thickening as the card grows or vanishing as it shrinks
+    func zoom(_ scale: CGFloat) {
+        guard scale != scaleOnScreen else { return }
+        scaleOnScreen = scale
+        content.borderWidth = Hairline.width / scale
     }
 
     /// Images have their own edges and aren't rounded; paper-style cards (text, web pages, documents, audio) and board entries get rounded corners
@@ -94,13 +121,16 @@ final class CardLayer: QuietLayer {
         return CGFloat(CardShape.corner)
     }
 
-    /// Rotation, mirroring, and a little extra scale when lifted
+    /// Rotation and mirroring, plus a small move when lifted (along the canvas's axes, not the card's rotation)
     func transform(for p: Placement) -> CGAffineTransform {
-        let lift = lifted ? CardShape.lift.scale : 1
-        return CGAffineTransform(rotationAngle: p.rotation).scaledBy(x: (p.flipX ? -1 : 1) * lift, y: (p.flipY ? -1 : 1) * lift)
+        let turned = CGAffineTransform(rotationAngle: p.rotation).scaledBy(x: p.flipX ? -1 : 1, y: p.flipY ? -1 : 1)
+        return turned.concatenating(CGAffineTransform(translationX: rise.x, y: rise.y))
     }
 
-    /// Gently lifted on hover: scaled up a little, shadow deepened, using the short "lift" spring
+    /// How far from its resting spot the card is while lifted
+    var rise: CGPoint { lifted ? CGPoint(x: depth.rise.x, y: depth.rise.y) : .zero }
+
+    /// Gently lifted on hover: moves a little and the shadow fades in, using the short "lift" spring
     func setLifted(_ on: Bool) {
         guard on != lifted, let p = item?.placement else { return }
         lifted = on
@@ -113,15 +143,8 @@ final class CardLayer: QuietLayer {
             self.add(a, forKey: key)
         }
         spring("transform", CATransform3DMakeAffineTransform(from))
-        guard shadowOn else { return }
-        let (opacity, radius, offset) = on ? (CardShape.lift.opacity, CardShape.lift.radius, CardShape.lift.offset)
-            : (CardShape.shadow.opacity, CardShape.shadow.radius, CardShape.shadow.offset)
         spring("shadowOpacity", presentation()?.shadowOpacity ?? shadowOpacity)
-        spring("shadowRadius", presentation()?.shadowRadius ?? shadowRadius)
-        spring("shadowOffset", presentation()?.shadowOffset ?? shadowOffset)
-        shadowOpacity = Float(opacity)
-        shadowRadius = radius
-        shadowOffset = CGSize(width: 0, height: offset)
+        shadowOpacity = liftedShadow
     }
 
     /// How it looks on screen now: position, size, transform. Mid-flight it takes the current animation frame, so continuing the flight won't jump
@@ -142,9 +165,7 @@ final class CardLayer: QuietLayer {
     func fly(from start: Pose) {
         guard let p = item?.placement else { return }
         lifted = false
-        shadowOpacity = shadowOn ? Float(CardShape.shadow.opacity) : 0
-        shadowRadius = CardShape.shadow.radius
-        shadowOffset = CGSize(width: 0, height: CardShape.shadow.offset)
+        shadowOpacity = 0
         let end = CATransform3DMakeAffineTransform(transform(for: p))
         transform = end
         let scale = CATransform3DMakeScale(start.size.width / max(bounds.width, 0.001), start.size.height / max(bounds.height, 0.001), 1)
@@ -226,15 +247,8 @@ final class CardLayer: QuietLayer {
         removeAllAnimations()
         lifted = false
         blends = false
-        shadowRadius = CardShape.shadow.radius
-        shadowOffset = CGSize(width: 0, height: CardShape.shadow.offset)
+        shadowOpacity = 0
         item = nil
-    }
-
-    /// When zoomed far out the shadow can't be seen, yet costs the system over ten milliseconds of compositing per frame, so turn it off
-    func setShadow(_ on: Bool) {
-        shadowOn = on
-        shadowOpacity = on ? Float(lifted ? CardShape.lift.opacity : CardShape.shadow.opacity) : 0
     }
 
     /// The bitmap is still being drawn

@@ -48,7 +48,7 @@ public final class CanvasView: NSView {
     /// The area already given layers: the view plus 1/4 screen on each side; recomputed when the view leaves it or zooms in to within a quarter of it
     private var region: CGRect = .null
     var renderScale: CGFloat = 1
-    private var shadows = true
+    private var hairlineScale: CGFloat = 0
     private var settle: DispatchWorkItem?
     /// Re-lay out the library only after the visible area settles (opening and closing the sidebar or discussion panel and resizing the window are a run of continuous changes)
     private var reflow: DispatchWorkItem?
@@ -126,8 +126,17 @@ public final class CanvasView: NSView {
         didSet { if camera != oldValue { apply() } }
     }
 
-    /// Below this zoom, no live shadows: the shadow radius is 3 points, which is under 1 pixel at this zoom
-    static let shadowScale: CGFloat = 0.35
+    /// How cards show depth (switched in Settings): cards in view change at once, including the one being written
+    public var depth = CardShape.depth {
+        didSet {
+            for l in live.values { l.depth = depth }
+            noteEditor?.depth = depth
+            layoutEditor()
+        }
+    }
+
+    /// Below this zoom, library group titles aren't drawn: the text would be too small to read
+    static let shelfScale: CGFloat = 0.35
 
     public init(store: Store) {
         self.store = store
@@ -322,7 +331,13 @@ public final class CanvasView: NSView {
 
     /// How wide the sidebar, toolbar, and discussion panel cover each side of the canvas, told to the canvas by the shell
     public var covered = NSEdgeInsets() {
-        didSet { if !NSEdgeInsetsEqual(covered, oldValue) { needsLayout = true } }
+        didSet {
+            guard !NSEdgeInsetsEqual(covered, oldValue) else { return }
+            // Opening or closing the sidebar changes this in one step: if the camera rests on (or is gliding to) the overview, glide to the new overview along with the sidebar instead of jumping.
+            // The discussion bar changes it frame by frame, so the destination is updated each frame
+            if !needsFit, let home, glide.map({ $0.to == home }) ?? (camera == home) { fitAll(animated: true) }
+            needsLayout = true
+        }
     }
 
     /// The visible area (view points, y down): the canvas extends under the sidebar, toolbar, and discussion panel, with the search bar floating at the bottom; this is the part they don't cover.
@@ -468,10 +483,10 @@ public final class CanvasView: NSView {
         let size = bounds.size
         world.position = CGPoint(x: size.width / 2 - camera.center.x * camera.scale, y: size.height - (size.height / 2 - camera.center.y * camera.scale))
         world.setAffineTransform(CGAffineTransform(scaleX: camera.scale, y: camera.scale))
-        let wantShadows = camera.scale >= Self.shadowScale
-        if wantShadows != shadows {
-            shadows = wantShadows
-            for l in live.values { l.setShadow(shadows) }
+        // Convert the hairline only when the zoom changes: panning comes through here every frame
+        if camera.scale != hairlineScale {
+            hairlineScale = camera.scale
+            for l in live.values { l.zoom(camera.scale) }
         }
         let visible = camera.visibleRect(in: size)
         if !region.contains(visible) || visible.width < region.width / 4 {
@@ -507,8 +522,9 @@ public final class CanvasView: NSView {
     func adopt(_ id: Int64) -> CardLayer? {
         guard let item = items[id] else { return nil }
         let l = pool.popLast() ?? CardLayer()
+        l.depth = depth
+        l.zoom(camera.scale)
         l.bind(item)
-        l.setShadow(shadows)
         // The one being written is replaced by the text box
         l.isHidden = noteEditor?.placement == id
         raise(l, id)

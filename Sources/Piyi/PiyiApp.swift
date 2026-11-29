@@ -21,6 +21,11 @@ struct PiyiApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("新建画板") { model.newBoard() }.keyboardShortcut("n")
             }
+            CommandGroup(replacing: .sidebar) {
+                Button(model.sidebarOpen ? "隐藏侧边栏" : "显示侧边栏") { model.toggleSidebar() }
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+                    .disabled(model.autoHidesSidebar)
+            }
             CommandMenu("画布") {
                 // Read it so the menu refreshes when selection and crop state change
                 let _ = model.canvasTick

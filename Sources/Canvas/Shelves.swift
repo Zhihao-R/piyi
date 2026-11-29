@@ -78,7 +78,7 @@ extension CanvasView {
     func updateShelves() {
         // The new scene is still hidden behind the curtain: keep the old scene's titles and swap them together when it comes up (see Swap.swift)
         guard !isBehindCurtain else { return }
-        guard gathering == nil, flying.isEmpty, camera.scale >= Self.shadowScale else { overlay.setShelves([], dark: isDark); return }
+        guard gathering == nil, flying.isEmpty, camera.scale >= Self.shelfScale else { overlay.setShelves([], dark: isDark); return }
         let visible = camera.visibleRect(in: bounds.size)
         overlay.setShelves(shelves.indices.compactMap { i in
             let s = shelves[i], top = s.origin.y + Layout.shelfTitle

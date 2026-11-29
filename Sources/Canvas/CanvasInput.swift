@@ -199,10 +199,11 @@ extension CanvasView: NSDraggingSource {
     /// The placement on the layers now (mid-drag, the dragged-to position)
     func placement(_ id: Int64) -> Placement? { live[id]?.item?.placement ?? items[id]?.placement }
 
-    /// The four corners of the controls on screen: a lifted card is slightly enlarged, so the controls move out of the way
+    /// The four corners of the controls on screen: a lifted card has moved a little, so the controls follow it
     func screenCorners(_ box: Box, _ ids: [Int64]) -> [CGPoint] {
-        let k = ids.count == 1 && live[ids[0]]?.lifted == true ? CardShape.lift.scale : 1
-        return box.scaled(k).corners.map(screenPoint)
+        var box = box
+        if ids.count == 1, let rise = live[ids[0]]?.rise { box.center = CGPoint(x: box.center.x + rise.x, y: box.center.y + rise.y) }
+        return box.corners.map(screenPoint)
     }
 
     /// Press on a corner handle to resize, on the expanded rotate knob to rotate. Hit testing uses the drawn positions; resizing and rotating use the card's own frame
@@ -664,13 +665,13 @@ struct Outgoing {
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             for (i, face) in faces.enumerated().reversed() {
                 let rect = CGRect(origin: CGPoint(x: Self.step * CGFloat(i), y: Self.step * CGFloat(i)), size: card)
-                cg.saveGState()
-                cg.setShadow(offset: CGSize(width: 0, height: -CardShape.shadow.offset), blur: CardShape.shadow.radius,
-                             color: CGColor(gray: 0, alpha: CardShape.shadow.opacity))
                 cg.setFillColor(Palette.card.now.cg)
                 cg.fill(rect)
-                cg.restoreGState()
                 cg.draw(face, in: rect)
+                // Only a hairline, as on the canvas; it's what separates the cards in the stack
+                cg.setStrokeColor(Hairline.color.now.cg)
+                cg.setLineWidth(Hairline.width)
+                cg.stroke(rect.insetBy(dx: Hairline.width / 2, dy: Hairline.width / 2))
             }
             if faces.isEmpty {
                 cg.setFillColor(Palette.card.now.cg)

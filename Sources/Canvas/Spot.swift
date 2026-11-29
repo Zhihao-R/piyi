@@ -21,9 +21,8 @@ extension CanvasView {
         guard let window, let height = window.contentView?.bounds.height,
               let layer = live[placement], let item = items[placement] else { return nil }
         let p = item.placement
-        let c = screenPoint(CGPoint(x: p.frame.midX, y: p.frame.midY))
-        let k = camera.scale * (layer.lifted ? CardShape.lift.scale : 1)
-        let size = CGSize(width: p.width * k, height: p.height * k)
+        let c = screenPoint(CGPoint(x: p.frame.midX + layer.rise.x, y: p.frame.midY + layer.rise.y))
+        let size = CGSize(width: p.width * camera.scale, height: p.height * camera.scale)
         let rect = CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
         guard rect.intersects(viewport) else { return nil }
         // View coordinates (y down) → window coordinates (y up) → SwiftUI global coordinates (y down)

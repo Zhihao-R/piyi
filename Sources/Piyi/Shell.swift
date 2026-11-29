@@ -3,69 +3,17 @@ import Library
 import Canvas
 import Tokens
 
-/// Window: sidebar on the left, canvas on the right; detail view covers the canvas
+/// Window: the canvas fills it, the sidebar floats on the left (drawn by us rather than the system split view: its shadow can't be changed, and it can't slide out from the edge); detail view covers the canvas
 struct Shell: View {
     @Bindable var model: AppModel
+    /// Where the toolbar's leading group actually starts in the window: normally right of the window buttons, much further left in full screen where they're gone
+    @State private var toolbarStart: CGFloat = 0
 
     var body: some View {
-        NavigationSplitView {
-            Sidebar(model: model)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220)
-        } detail: {
-            VStack(spacing: 0) {
-                ZStack {
-                    if let canvas = model.canvas {
-                        // The canvas extends under the sidebar, toolbar and discussion bar; tell the canvas how much each covers so it makes room
-                        GeometryReader { geo in
-                            CanvasHost(canvas: canvas, covered: geo.safeAreaInsets).ignoresSafeArea()
-                            // The toolbar has no background: buttons float directly on the canvas, with a fade at the top holding the title
-                            LinearGradient(colors: [Palette.titleShade.color, .clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: geo.safeAreaInsets.top + Chrome.inset)
-                                .ignoresSafeArea()
-                                .allowsHitTesting(false)
-                        }
-                        if let hint = model.emptyHint {
-                            Text(hint).font(.callout).foregroundStyle(.secondary).allowsHitTesting(false).transition(.opacity)
-                        }
-                        // In detail view only this one card remains: the search bar is put away
-                        SearchLayer(model: model)
-                            .opacity(model.detail == nil ? 1 : 0)
-                            .allowsHitTesting(model.detail == nil)
-                    } else if let failure = model.failure {
-                        Text(failure).foregroundStyle(.secondary)
-                    }
-                    detailLayer
-                }
-                .overlay(alignment: .top) {
-                    // Download progress and notices stack, so they don't cover each other when both show
-                    VStack(spacing: 0) {
-                        if model.modelDownload != nil || model.modelDownloadFailed || model.modelJustReady {
-                            ModelDownloadBar(model: model)
-                                .transition(.opacity.combined(with: .offset(y: -6)))
-                        }
-                        if let notice = model.notice {
-                            HStack(spacing: 12) {
-                                Text(notice.text)
-                                if notice.undo != nil {
-                                    Button("撤销") { model.undoNotice() }.buttonStyle(.borderless)
-                                }
-                            }
-                            .noticeStyle()
-                            .transition(.opacity.combined(with: .offset(y: -6)))
-                        }
-                    }
-                }
-                // When switching boards, the detail view changes along with the canvas's content
-                .animation(model.swapping ? .swapSpan : .fade, value: model.detail)
-                .animation(.fade, value: model.closing)
-                .animation(.fade, value: model.notice)
-                .animation(.fade, value: model.modelDownload == nil)
-                .animation(.fade, value: model.modelDownloadFailed)
-                .animation(.fade, value: model.modelJustReady)
-                .animation(.fade, value: model.emptyHint)
-                StatusBar(model: model)
-            }
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        ZStack(alignment: .leading) {
+            main
+            if model.autoHidesSidebar, !model.sidebarVisible { SidebarReach(model: model) }
+            SidebarPanel(model: model)
         }
         .inspector(isPresented: Bindable(model.discussions).isOpen) {
             DiscussionPanel(model: model)
@@ -74,49 +22,10 @@ struct Shell: View {
         .sheet(isPresented: $model.showsOnboarding) { Onboarding(model: model) }
         .sheet(item: $model.sortSettings) { SortSettings(board: $0, model: model) }
         .navigationTitle(model.title)
-        .toolbar {
-            // No back button when there's nothing to go back to, so an unclickable circle isn't the most prominent thing
-            if !model.history.isEmpty {
-                ToolbarItem(placement: .navigation) {
-                    Button { model.back() } label: { Image(systemName: "chevron.backward") }
-                        .help("后退")
-                }
-            }
-            if case .board? = model.location {
-                ToolbarItem {
-                    Button { model.canvas?.addNote() } label: { Label("添加", systemImage: "plus") }
-                        .labelStyle(.titleAndIcon)
-                        .help("在画板上写一张文字卡（也可以双击空白处）")
-                }
-            }
-            if case .collection? = model.location {
-                ToolbarItem {
-                    Picker("视图", selection: $model.libraryView) {
-                        ForEach(LibraryView.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .help("资料库按什么排：默认从新到旧，或者按天、按颜色、按来源分组")
-                }
-            }
-            if model.location == .collection(.unplaced) {
-                ToolbarItem {
-                    Button("分拣这些卡") { model.resortUnplaced() }
-                        .help("把这里的卡重新分拣一遍，有把握的放进对应的画板")
-                }
-            }
-            // Something is playing: whatever board you're in, detail view open or not, you can pause here and go back to that card
-            if model.audio.track != nil {
-                ToolbarItem { NowPlaying(audio: model.audio) { model.detail = $0 } }
-            }
-            // Expand/collapse the discussion bar; when collapsed with a new answer, a dot lights up on the button
-            ToolbarItem(placement: .primaryAction) {
-                Button { model.discussions.isOpen.toggle() } label: {
-                    Image(systemName: "bubble.left.and.bubble.right")
-                        .overlay(alignment: .topTrailing) { if model.discussions.hasUnread { UnreadDot().offset(x: 3, y: -2) } }
-                }
-                .help("讨论")
-            }
-        }
+        // We place the title ourselves: right of the sidebar while it's open, sliding back with it when it closes
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbar { toolbar }
         .alert("重命名画板", isPresented: Binding(get: { model.renaming != nil }, set: { if !$0 { model.renaming = nil } }),
                presenting: model.renaming) { board in
             RenameField(name: board.name, label: String(localized: "画板名")) { model.rename(board, to: $0) }
@@ -125,6 +34,165 @@ struct Shell: View {
                presenting: model.discussions.renaming) { summary in
             RenameField(name: summary.discussion.displayName, label: String(localized: "讨论名")) { model.discussions.rename(summary, to: $0) }
         }
+    }
+
+    /// How much of the canvas's left side the open sidebar takes: the canvas, search bar, notices and detail view make room for it
+    private var lead: CGFloat { model.sidebarPinned ? Chrome.sidebarWidth + Chrome.sidebarMargin : 0 }
+
+    private var main: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                if let canvas = model.canvas {
+                    // The canvas extends under the sidebar, toolbar and discussion bar; tell the canvas how much each covers so it makes room.
+                    // An auto-hiding sidebar slides out over the canvas, which doesn't move; only a thin strip on the left is kept, so dragging a card onto it counts as dragging it off the canvas toward a board
+                    GeometryReader { geo in
+                        CanvasHost(canvas: canvas, covered: EdgeInsets(top: geo.safeAreaInsets.top,
+                                                                       leading: model.autoHidesSidebar ? Chrome.edgeReach : lead,
+                                                                       bottom: geo.safeAreaInsets.bottom, trailing: geo.safeAreaInsets.trailing))
+                            .ignoresSafeArea()
+                        // The toolbar has no background: buttons float directly on the canvas, with a fade at the top holding the title
+                        LinearGradient(colors: [Palette.titleShade.color, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: geo.safeAreaInsets.top + Chrome.inset)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                    }
+                    Group {
+                        if let hint = model.emptyHint {
+                            Text(hint).font(.callout).foregroundStyle(.secondary).allowsHitTesting(false).transition(.opacity)
+                        }
+                        // In detail view only this one card remains: the search bar is put away
+                        SearchLayer(model: model)
+                            .opacity(model.detail == nil ? 1 : 0)
+                            .allowsHitTesting(model.detail == nil)
+                    }
+                    .padding(.leading, lead)
+                } else if let failure = model.failure {
+                    Text(failure).foregroundStyle(.secondary)
+                }
+                detailLayer
+            }
+            .overlay(alignment: .top) {
+                // Download progress and notices stack, so they don't cover each other when both show
+                VStack(spacing: 0) {
+                    if model.modelDownload != nil || model.modelDownloadFailed || model.modelJustReady {
+                        ModelDownloadBar(model: model)
+                            .transition(.opacity.combined(with: .offset(y: -6)))
+                    }
+                    if let notice = model.notice {
+                        HStack(spacing: 12) {
+                            Text(notice.text)
+                            if notice.undo != nil {
+                                Button("撤销") { model.undoNotice() }.buttonStyle(.borderless)
+                            }
+                        }
+                        .noticeStyle()
+                        .transition(.opacity.combined(with: .offset(y: -6)))
+                    }
+                }
+                .padding(.leading, lead)
+            }
+            // When switching boards, the detail view changes along with the canvas's content
+            .animation(model.swapping ? .swapSpan : .fade, value: model.detail)
+            .animation(.fade, value: model.closing)
+            .animation(.fade, value: model.notice)
+            .animation(.fade, value: model.modelDownload == nil)
+            .animation(.fade, value: model.modelDownloadFailed)
+            .animation(.fade, value: model.modelJustReady)
+            .animation(.fade, value: model.emptyHint)
+            StatusBar(model: model).padding(.leading, lead)
+        }
+        // Whatever makes room for the sidebar moves on the same spring as the sidebar
+        .animation(.spring(Motion.place), value: lead)
+    }
+
+    /// Toolbar buttons drop the system glass for the same frosted look as the sidebar: hairline edge, small shadow hugging the edge
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        // Leading: the sidebar button stays put next to the window buttons; Back and the title follow the sidebar's right edge and slide with it
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: Chrome.gap) {
+                if !model.autoHidesSidebar {
+                    Button { model.toggleSidebar() } label: {
+                        Image(systemName: "sidebar.leading").font(.system(size: 15)).frame(width: Chrome.button, height: Chrome.button)
+                    }
+                    .buttonStyle(.hoverIcon)
+                    .help(model.sidebarOpen ? "收起侧边栏" : "展开侧边栏")
+                }
+                HStack(spacing: Chrome.gap) {
+                    // No back button when there's nothing to go back to, so an unclickable circle isn't the most prominent thing
+                    if !model.history.isEmpty {
+                        Button { model.back() } label: {
+                            Image(systemName: "chevron.backward").font(.system(size: 13, weight: .medium)).frame(width: Chrome.button, height: Chrome.button)
+                        }
+                        .buttonStyle(.hoverIcon)
+                        .chrome(in: Circle())
+                        .help("后退")
+                    }
+                    Text(model.title).font(.title3.weight(.semibold)).lineLimit(1)
+                }
+                .padding(.leading, titleIndent)
+            }
+            .background(alignment: .leading) { WindowX { toolbarStart = $0 }.frame(width: 1) }
+            .animation(.spring(Motion.place), value: titleIndent)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        // With the system title gone, this pushes the trailing buttons to the right
+        ToolbarSpacer(.flexible)
+        if case .collection? = model.location {
+            ToolbarItem {
+                Picker("视图", selection: $model.libraryView) {
+                    ForEach(LibraryView.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .help("资料库按什么排：默认从新到旧，或者按天、按颜色、按来源分组")
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        if model.location == .collection(.unplaced) {
+            ToolbarItem {
+                Button("分拣这些卡") { model.resortUnplaced() }
+                    .buttonStyle(.hover)
+                    .padding(4)
+                    .chrome(in: Capsule())
+                    .help("把这里的卡重新分拣一遍，有把握的放进对应的画板")
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        // One capsule on the trailing side: Add, whatever's playing, Discussion
+        ToolbarItem(placement: .primaryAction) {
+            HStack(spacing: 2) {
+                if case .board? = model.location {
+                    Button { model.canvas?.addNote() } label: {
+                        Label("添加", systemImage: "plus").labelStyle(.titleAndIcon).padding(.horizontal, 10).frame(height: Chrome.button)
+                    }
+                    .buttonStyle(.hover)
+                    .help("在画板上写一张文字卡（也可以双击空白处）")
+                }
+                // Something is playing: whatever board you're in, detail view open or not, you can pause here and go back to that card
+                if model.audio.track != nil {
+                    NowPlaying(audio: model.audio) { model.detail = $0 }.buttonStyle(.hover).padding(.horizontal, 6)
+                }
+                // Expand/collapse the discussion bar; when collapsed with a new answer, a dot lights up on the button
+                Button { model.discussions.isOpen.toggle() } label: {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .overlay(alignment: .topTrailing) { if model.discussions.hasUnread { UnreadDot().offset(x: 3, y: -2) } }
+                        .frame(width: Chrome.button, height: Chrome.button)
+                }
+                .buttonStyle(.hoverIcon)
+                .help("讨论")
+            }
+            .font(.system(size: 13))
+            .padding(4)
+            .chrome(in: Capsule())
+            // As far from the window's right edge as the window buttons are from the left
+            .padding(.trailing, 12)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+
+    /// With the sidebar open, Back and the title move right of it: from where the toolbar's leading group actually starts, past the sidebar button, out to one floating-layer gap beyond the sidebar
+    private var titleIndent: CGFloat {
+        guard model.sidebarPinned else { return 0 }
+        return max(0, lead + Chrome.inset - toolbarStart - Chrome.button - Chrome.gap)
     }
 
     /// Detail view: the dimmed backdrop sits outside, so it doesn't flash when switching cards with arrow keys
@@ -148,6 +216,7 @@ struct Shell: View {
                     rewrite: { model.rewrite(id, to: $0) }
                     lift: { model.lift($0) }
                     closed: { current ? model.finishClosing() : model.dismissed(id) }
+                    .padding(.leading, lead)
                     // It handles entering and fading out itself; no clicks while fading out
                     .transition(.identity)
                     .allowsHitTesting(current)
@@ -360,7 +429,7 @@ struct SearchLayer: View {
 
     var body: some View {
         ZStack {
-            GlassEffectContainer {
+            Group {
                 if !model.picked.isEmpty {
                     SelectionBar(model: model, bar: bar)
                 } else {
@@ -393,10 +462,10 @@ struct CanvasHost: NSViewRepresentable {
 }
 
 extension View {
-    /// The look of a hint: a glass capsule, 16 pt from the edge. Shared by hints at the top of the window and at the top right of the screen when Piyi is in the background;
+    /// The look of a hint: a frosted capsule, 16 pt from the edge. Shared by hints at the top of the window and at the top right of the screen when Piyi is in the background;
     /// the on-screen one (prominent) is a roomier capsule with one size larger text
     func noticeStyle(prominent: Bool = false) -> some View {
-        padding(.horizontal, prominent ? 22 : 16).padding(.vertical, prominent ? 14 : 10).glassEffect().padding(16)
+        padding(.horizontal, prominent ? 22 : 16).padding(.vertical, prominent ? 14 : 10).chrome(in: Capsule()).padding(16)
     }
 }
 
@@ -417,11 +486,11 @@ struct ModelDownloadBar: View {
                 Label("可以搜索了", systemImage: "checkmark.circle.fill")
             }
         }
-        // Same glass capsule as the search bar and selection bar at the bottom
+        // Same frosted capsule as the search bar and selection bar at the bottom
         .font(.system(size: 13))
         .padding(.horizontal, 16)
         .frame(height: Chrome.searchHeight)
-        .glassEffect(.regular, in: .capsule)
+        .chrome(in: Capsule())
         .padding([.horizontal, .top], Chrome.inset)
     }
 }

@@ -51,8 +51,8 @@ struct SearchBar: View {
             .padding(.trailing, 8)
             .frame(height: Chrome.searchHeight)
             .frame(maxWidth: Chrome.searchWidth)
-            .glassEffect(.regular, in: .capsule)
-            .glassEffectID("bar", in: bar)
+            .chrome(in: Capsule())
+            .matchedGeometryEffect(id: "bar", in: bar)
         }
         .padding(.horizontal, Chrome.inset)
         .padding(.bottom, Chrome.inset)
@@ -70,60 +70,58 @@ private struct FilterRow: View {
     private var q: Query { search.parsed }
 
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                SwiftUI.Menu {
-                    Picker("时间", selection: $search.filters.days) {
-                        Text("不限").tag(Int?.none)
-                        ForEach(Self.days.filter { $0.0 != 2 }, id: \.0) { Text($0.1).tag(Int?.some($0.0)) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    chip(q.days.map { d in Self.days.first { $0.0 == d }?.1 ?? String(localized: "最近 \(d) 天") } ?? String(localized: "时间"), active: q.days != nil)
+        HStack(spacing: 8) {
+            SwiftUI.Menu {
+                Picker("时间", selection: $search.filters.days) {
+                    Text("不限").tag(Int?.none)
+                    ForEach(Self.days.filter { $0.0 != 2 }, id: \.0) { Text($0.1).tag(Int?.some($0.0)) }
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .pickerStyle(.inline)
+            } label: {
+                chip(q.days.map { d in Self.days.first { $0.0 == d }?.1 ?? String(localized: "最近 \(d) 天") } ?? String(localized: "时间"), active: q.days != nil)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
 
-                SwiftUI.Menu {
-                    ForEach(Kind.allCases, id: \.self) { kind in
-                        Toggle(kind.label, isOn: Binding(get: { search.filters.kinds.contains(kind) },
-                                                         set: { if $0 { search.filters.kinds.insert(kind) } else { search.filters.kinds.remove(kind) } }))
-                    }
-                    if !search.filters.kinds.isEmpty { Divider(); Button("不限") { search.filters.kinds = [] } }
-                } label: {
-                    chip(q.kinds.isEmpty ? String(localized: "类型") : Kind.allCases.filter(q.kinds.contains).map(\.label).formatted(.list(type: .or)), active: !q.kinds.isEmpty)
+            SwiftUI.Menu {
+                ForEach(Kind.allCases, id: \.self) { kind in
+                    Toggle(kind.label, isOn: Binding(get: { search.filters.kinds.contains(kind) },
+                                                     set: { if $0 { search.filters.kinds.insert(kind) } else { search.filters.kinds.remove(kind) } }))
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                if !search.filters.kinds.isEmpty { Divider(); Button("不限") { search.filters.kinds = [] } }
+            } label: {
+                chip(q.kinds.isEmpty ? String(localized: "类型") : Kind.allCases.filter(q.kinds.contains).map(\.label).formatted(.list(type: .or)), active: !q.kinds.isEmpty)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
 
-                Button { picking.toggle() } label: {
-                    HStack(spacing: 6) {
-                        if q.colors.isEmpty { Text("颜色") } else {
-                            HStack(spacing: -4) { ForEach(q.colors, id: \.self) { Circle().fill($0.swatch).frame(width: 12, height: 12).overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 1)) } }
-                        }
+            Button { picking.toggle() } label: {
+                HStack(spacing: 6) {
+                    if q.colors.isEmpty { Text("颜色") } else {
+                        HStack(spacing: -4) { ForEach(q.colors, id: \.self) { Circle().fill($0.swatch).frame(width: 12, height: 12).overlay(Circle().stroke(.white.opacity(0.6), lineWidth: 1)) } }
                     }
-                    .chipStyle(active: !q.colors.isEmpty)
+                }
+                .chipStyle(active: !q.colors.isEmpty)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $picking, arrowEdge: .top) { ColorPicker(search: search) }
+
+            SwiftUI.Menu {
+                Picker("范围", selection: $search.filters.scope) {
+                    Text("全部卡片").tag(Scope.all)
+                    if let board = search.currentBoard { Text("当前画板").tag(Scope.board(board)) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                chip(q.scope == .all ? String(localized: "全部卡片") : String(localized: "当前画板"), active: q.scope != .all)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+
+            // Find-cards results include cards from other boards: keep them (for inspiration and questions, on the text panel)
+            if search.showing == .find, search.visitors > 0 {
+                Button { search.keepVisitors() } label: {
+                    Label("放进当前画板 \(search.visitors) 张", systemImage: "plus").chipStyle(active: true)
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $picking, arrowEdge: .top) { ColorPicker(search: search) }
-
-                SwiftUI.Menu {
-                    Picker("范围", selection: $search.filters.scope) {
-                        Text("全部卡片").tag(Scope.all)
-                        if let board = search.currentBoard { Text("当前画板").tag(Scope.board(board)) }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    chip(q.scope == .all ? String(localized: "全部卡片") : String(localized: "当前画板"), active: q.scope != .all)
-                }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-
-                // Find-cards results include cards from other boards: keep them (for inspiration and questions, on the text panel)
-                if search.showing == .find, search.visitors > 0 {
-                    Button { search.keepVisitors() } label: {
-                        Label("放进当前画板 \(search.visitors) 张", systemImage: "plus").chipStyle(active: true)
-                    }
-                    .buttonStyle(.plain)
-                    .transition(.opacity)
-                }
+                .transition(.opacity)
             }
         }
         .font(.system(size: 12))
@@ -161,12 +159,12 @@ private struct ColorPicker: View {
 }
 
 extension View {
-    /// Look of filter buttons: glass capsules; with conditions the text darkens, no extra accent color
+    /// Look of filter buttons: frosted capsules; with conditions the text darkens, no extra accent color
     func chipStyle(active: Bool) -> some View {
         padding(.horizontal, 12).frame(height: 26)
             .foregroundStyle(active ? .primary : .secondary)
             .fontWeight(active ? .medium : .regular)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .chrome(in: Capsule())
             .contentShape(Capsule())
     }
 }
@@ -218,7 +216,7 @@ struct ReadingPanel: View {
         }
         .padding(20)
         .frame(width: Chrome.panelWidth, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .chrome(in: RoundedRectangle(cornerRadius: Chrome.panelCorner, style: .continuous))
         .animation(.fade, value: panel.text)
     }
 

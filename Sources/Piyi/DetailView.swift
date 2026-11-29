@@ -485,7 +485,7 @@ struct DetailView: View {
                     Button { page = (page + 1) % gallery.count } label: { Image(systemName: "chevron.right") }
                 }
                 .padding(8)
-                .glassEffect()
+                .chrome(in: Capsule())
                 .padding(16)
             }
         }
@@ -510,7 +510,7 @@ struct DetailView: View {
                     Image(systemName: "play.fill").font(.system(size: 26)).frame(width: 68, height: 68)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
+                .chrome(in: Circle())
             }
         }
     }

@@ -446,3 +446,14 @@
 "仅对此后整理的卡片生效；标签最多保留 10 个。" = "Applies only to cards processed from now on. Up to 10 tags are kept.";
 "仅对此后整理的卡片生效；要点最多保留 5 条。" = "Applies only to cards processed from now on. Up to 5 key points are kept.";
 "每组灵感均需核对其内容能否在卡片中得到印证；要求越宽泛，生成越慢、数量越少。" = "Each idea is verified against the cards; the looser the instructions, the slower and fewer the ideas.";
+"隐藏侧边栏" = "Hide Sidebar";
+"显示侧边栏" = "Show Sidebar";
+"收起侧边栏" = "Hide sidebar";
+"展开侧边栏" = "Show sidebar";
+"卡片层次" = "Card depth";
+"纸面" = "Paper";
+"硬影" = "Hard shadow";
+"原地" = "In place";
+"自动收起侧边栏" = "Auto-hide sidebar";
+"卡片平时贴在画布上，鼠标移上去时拿起。纸面：略微抬起，底部出现柔和的阴影；硬影：向左上错开，身后留下清晰的投影；原地：位置不变，底边出现贴地的阴影。" = "Cards lie flat on the canvas and lift when you hover over them. Paper: rises slightly, with a soft shadow beneath. Hard shadow: shifts up and to the left, leaving a crisp shadow behind. In place: stays put, with a shadow along the bottom edge.";
+"自动收起侧边栏后，画布占满窗口；鼠标移到窗口左边缘，或拖着卡片移过去时，侧边栏会展开。" = "With the sidebar hidden automatically, the canvas fills the window; the sidebar appears when you move the pointer to the window’s left edge or drag a card there.";

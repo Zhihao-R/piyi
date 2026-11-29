@@ -6,7 +6,7 @@ import Tokens
 /// Cards deliberately selected in the library: the search bar at the bottom morphs into this bar to act on them. The actions are the same set as the context menu (Menu.actions)
 struct SelectionBar: View {
     let model: AppModel
-    /// Shares one piece of glass with the search bar
+    /// Morphs from and into the search bar in the same place
     let bar: Namespace.ID
 
     var body: some View {
@@ -53,8 +53,8 @@ struct SelectionBar: View {
         .font(.system(size: 13))
         .padding(.horizontal, 6)
         .frame(height: Chrome.searchHeight)
-        .glassEffect(.regular, in: .capsule)
-        .glassEffectID("bar", in: bar)
+        .chrome(in: Capsule())
+        .matchedGeometryEffect(id: "bar", in: bar)
         .padding(.horizontal, Chrome.inset)
         .padding(.bottom, Chrome.inset)
         .animation(.spring(Motion.lift), value: picked.count)

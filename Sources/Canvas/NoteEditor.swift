@@ -17,6 +17,8 @@ final class NoteEditor: NSView, NSTextViewDelegate {
     private let scroller = NSScrollView()
     /// Undo history while typing: while typing ⌘Z undoes text; the board's undo only comes once done
     let history = UndoManager()
+    /// The depth style: the card being written looks lifted
+    var depth = CardShape.depth
     /// The text box lost focus (clicked elsewhere, pressed Esc)
     var onEnd: (() -> Void)?
     private var scale: CGFloat = 0
@@ -28,8 +30,8 @@ final class NoteEditor: NSView, NSTextViewDelegate {
         super.init(frame: .zero)
         wantsLayer = true
         layer!.backgroundColor = Palette.tint(original?.tint).now.cg
-        // The card being written looks lifted
-        layer!.shadowOpacity = Float(CardShape.lift.opacity)
+        layer!.borderColor = Hairline.color.now.cg
+        layer!.borderWidth = Hairline.width
         textView.delegate = self
         textView.drawsBackground = false
         textView.isRichText = false
@@ -61,11 +63,13 @@ final class NoteEditor: NSView, NSTextViewDelegate {
         let p = Self.padding * scale
         scroller.frame = bounds.insetBy(dx: p, dy: p)
         textView.frame.size.width = scroller.contentSize.width
-        let r = CardShape.corner * scale
+        let r = CardShape.corner * scale, inset = min(depth.inset * scale, bounds.width / 2, bounds.height / 2)
         layer!.cornerRadius = r
-        layer!.shadowRadius = CardShape.lift.radius * scale
-        layer!.shadowOffset = CGSize(width: 0, height: -CardShape.lift.offset * scale)
-        layer!.shadowPath = CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+        // A view's layer has y pointing up, so a downward shadow is negative
+        layer!.shadowOpacity = Float(depth.opacity.now)
+        layer!.shadowRadius = depth.radius * scale
+        layer!.shadowOffset = CGSize(width: depth.offset.x * scale, height: -depth.offset.y * scale)
+        layer!.shadowPath = CGPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), cornerWidth: r, cornerHeight: r, transform: nil)
         // A changed font size needs relayout: do it after the text box's width is set
         if scale != self.scale {
             self.scale = scale
@@ -150,6 +154,7 @@ extension CanvasView {
     private func begin(_ editor: NoteEditor) {
         finishEditing()
         noteEditor = editor
+        editor.depth = depth
         selection = []
         editor.onEnd = { [weak self, weak editor] in
             guard let self, let editor, self.noteEditor === editor else { return }
@@ -165,7 +170,8 @@ extension CanvasView {
     /// The camera moved: follow the card's position
     func layoutEditor() {
         guard let editor = noteEditor else { return }
-        let c = screenPoint(CGPoint(x: editor.world.midX, y: editor.world.midY))
+        // The card being written looks lifted: include the lift's small move too, so entering and leaving editing doesn't jump
+        let c = screenPoint(CGPoint(x: editor.world.midX + depth.rise.x, y: editor.world.midY + depth.rise.y))
         editor.layout(center: CGPoint(x: c.x, y: bounds.height - c.y), scale: camera.scale)
     }
 

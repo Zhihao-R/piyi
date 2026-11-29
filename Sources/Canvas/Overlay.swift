@@ -172,9 +172,6 @@ struct Box {
             return CGPoint(x: center.x + v.x, y: center.y + v.y)
         }
     }
-
-    /// Enlarged around the center (a hovered, lifted card is slightly larger, so the controls move out of the way)
-    func scaled(_ k: CGFloat) -> Box { var b = self; b.size = CGSize(width: size.width * k, height: size.height * k); return b }
 }
 
 /// Overlay in screen coordinates (y down): guides, marquee, controls (corner handles, rotate knob, angle readout), and the dimming and crop frame while cropping. There is just one, not growing with the number of cards

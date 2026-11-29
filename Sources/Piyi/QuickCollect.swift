@@ -87,7 +87,7 @@ final class QuickCollect: NSObject {
     }
 }
 
-/// A hint at the top right of the screen: the same glass capsule as the in-window hint, but visible over the whole desktop, so the text is one size larger with an icon.
+/// A hint at the top right of the screen: the same frosted capsule as the in-window hint, but visible over the whole desktop, so the text is one size larger with an icon.
 /// Not clickable, doesn't steal focus, fades out after a moment
 @MainActor
 private final class Toast {

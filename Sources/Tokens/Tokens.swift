@@ -38,7 +38,7 @@ public enum Motion {
     public static let fly: Double = 0.4
     /// Size to start from when growing in: newly arrived cards, the detail view coming out of a card
     public static let emerge: Double = 0.92
-    /// How long the mouse must rest on a card to count as stopped: passing over doesn't count; only then does a local video start previewing
+    /// How long the mouse must rest to count as stopped, or stay away to count as gone: passing over or a shaky hand doesn't count. Local video hover previews and the auto-hiding sidebar's retreat both use it
     public static let dwell: Double = 0.3
     /// Waiting: the length of one cycle
     public static let wait: Double = 1.6
@@ -121,6 +121,21 @@ public enum Chrome {
     /// Where gathered cards must keep clear: the search bar and filter buttons at the bottom, the text panel on the right
     public static let searchReserve = inset + searchHeight + gap + chipHeight + inset
     public static let panelReserve = panelWidth + inset * 2
+    /// Corner radius of floating panels (sidebar, text panel)
+    public static let panelCorner: Double = 16
+    /// Size of icon buttons in the toolbar
+    public static let button: Double = 30
+    /// Sidebar: width and distance from the window edge; the strip along the top holds the window buttons, toolbar buttons, and title
+    public static let sidebarWidth: Double = 220
+    public static let sidebarMargin: Double = 8
+    public static let topBar: Double = 52
+    /// When the sidebar auto-hides, touching this much of the window's left edge slides it out; so does dragging a card there
+    public static let edgeReach: Double = 6
+    /// Shadow of the interface floating over the canvas (sidebar, buttons, search bar, notices): pulled into a thin ring hugging the edge, just enough to mark the boundary, never spreading into a haze.
+    /// Shadows barely show on a dark canvas, so much heavier there
+    public static let shadow = (opacity: Themed(light: 0.08, dark: 0.35), radius: 2.0, y: 1.0)
+    /// How far the shadow can reach beyond the shape: the cut-out when drawing it must cover this, and a hidden sidebar must be pushed out of the window shadow and all
+    public static let shadowBleed = shadow.radius * 2 + shadow.y
 }
 
 /// Font sizes and spacing for the reading page (text in the detail view), in screen points. Wide is the full reading page, narrow is the column beside the image
@@ -143,10 +158,32 @@ public enum Reading {
 public enum CardShape {
     /// Card corner radius (world coordinates). Images have their own edges and aren't rounded; only paper-like cards (text, web page, document, audio)
     public static let corner: Double = 6
-    /// Card shadow: opacity, radius, downward offset (world coordinates)
-    public static let shadow = (opacity: 0.15, radius: 3.0, offset: 1.0)
-    /// Picked up on hover: how much to enlarge, how much to deepen the shadow
-    public static let lift = (scale: 1.025, opacity: 0.28, radius: 10.0, offset: 4.0)
+    /// Cards have three ways of showing depth, switchable in Settings for comparison; once one is chosen, the other two go. The first is the default
+    public static let depths = [paper, print, ground]
+    /// The default; when the trial ends only this stays, and depths and the setting are removed together
+    public static let depth = paper
+    /// The name is also the value saved in settings; don't change it during the trial.
+    /// Paper: lifts up a little, with a narrow shadow tucked under the bottom and no haze around the sides
+    public static let paper = Depth(name: "纸面", opacity: Themed(light: 0.28, dark: 0.67), radius: 8, offset: (0, 8), inset: 8, rise: (0, -1.5))
+    /// Hard shadow: shifts up and to the left, leaving a crisp solid shadow behind, like a print with a corner lifted
+    public static let print = Depth(name: "硬影", opacity: Themed(light: 0.13, dark: 0.31), radius: 0, offset: (2.5, 2.5), inset: 0, rise: (-1.5, -1.5))
+    /// In place: doesn't move or grow, only a shadow grows along the bottom edge
+    public static let ground = Depth(name: "原地", opacity: Themed(light: 0.2, dark: 0.48), radius: 3, offset: (0, 3), inset: 1, rise: (0, 0))
+}
+
+/// How a card shows depth (world coordinates, y down). At rest every card lies flat on the canvas: no shadow, only a hairline just inside its edge (Hairline) separating light cards from the canvas; the shadow appears only when it's picked up on hover
+public struct Depth: Sendable {
+    public var name: String
+    /// The shadow when picked up: opacity (shadows barely show on a dark canvas, so much heavier there), blur radius, offset, and how far the shadow shape is tucked in from the card (so it only shows below)
+    public var opacity: Themed<Double>, radius: Double, offset: (x: Double, y: Double), inset: Double
+    /// How far the card moves when picked up
+    public var rise: (x: Double, y: Double)
+}
+
+/// The hairline that separates edges: shared by cards on the canvas and the interface floating over it. Its width is in screen points, so it doesn't thicken or vanish as the canvas zooms
+public enum Hairline {
+    public static let width = 0.5
+    public static let color = Themed(light: RGBA(0, 0, 0, 0.09), dark: RGBA(1, 1, 1, 0.08))
 }
 
 /// Text layout on cards. All proportions of the card width, so the layout holds as cards scale

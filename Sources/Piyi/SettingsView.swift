@@ -1,8 +1,9 @@
 import SwiftUI
 import Library
 import Intelligence
+import Tokens
 
-/// Settings: language, cloud provider and key (model and writing instructions are in Advanced), local model download, browser extension, phone
+/// Settings: language, canvas (card depth, auto-hiding sidebar), cloud provider and key (model and writing instructions are in Advanced), local model download, browser extension, phone
 struct SettingsView: View {
     let model: AppModel
 
@@ -14,6 +15,20 @@ struct SettingsView: View {
                 LanguagePicker()
             } footer: {
                 Text("界面、AI 生成的卡片内容和灵感使用此语言；讨论与提问使用你输入时所用的语言。重新打开片羽后生效。").foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("卡片层次", selection: Binding(get: { model.cardDepth }, set: { model.cardDepth = $0 })) {
+                    ForEach(CardShape.depths, id: \.name) { Text(LocalizedStringKey($0.name)).tag($0.name) }
+                }
+                .pickerStyle(.segmented)
+                Toggle("自动收起侧边栏", isOn: Binding(get: { model.autoHidesSidebar }, set: { model.autoHidesSidebar = $0 }))
+            } header: {
+                Text("画布")
+            } footer: {
+                (Text("卡片平时贴在画布上，鼠标移上去时拿起。纸面：略微抬起，底部出现柔和的阴影；硬影：向左上错开，身后留下清晰的投影；原地：位置不变，底边出现贴地的阴影。")
+                 + Text(verbatim: " ")
+                 + Text("自动收起侧边栏后，画布占满窗口；鼠标移到窗口左边缘，或拖着卡片移过去时，侧边栏会展开。"))
+                    .foregroundStyle(.secondary)
             }
             Section {
                 CloudAccess(model: model)

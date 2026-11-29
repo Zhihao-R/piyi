@@ -77,6 +77,35 @@ final class AppModel {
         }
     }
     static let libraryViewKey = "libraryView"
+    /// The card depth style (by name): several on trial for comparison; a preference of this Mac, kept in UserDefaults
+    var cardDepth = UserDefaults.standard.string(forKey: cardDepthKey) ?? CardShape.depth.name {
+        didSet {
+            UserDefaults.standard.set(cardDepth, forKey: Self.cardDepthKey)
+            canvas?.depth = depth
+        }
+    }
+    private var depth: Depth { CardShape.depths.first { $0.name == cardDepth } ?? CardShape.depth }
+    static let cardDepthKey = "cardDepth"
+    /// Auto-hide the sidebar: hidden until the mouse touches the window's left edge. Like open/closed, a preference of this Mac
+    var autoHidesSidebar = UserDefaults.standard.bool(forKey: autoHidesSidebarKey) {
+        didSet {
+            UserDefaults.standard.set(autoHidesSidebar, forKey: Self.autoHidesSidebarKey)
+            sidebarRevealed = false
+        }
+    }
+    /// Whether the sidebar is open or closed when it doesn't auto-hide
+    var sidebarOpen = UserDefaults.standard.object(forKey: sidebarOpenKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(sidebarOpen, forKey: Self.sidebarOpenKey) }
+    }
+    /// With auto-hide on, the sidebar is currently slid out
+    var sidebarRevealed = false
+    /// The sidebar occupies the canvas's left side: the canvas, search bar and detail view make room. When auto-hiding it slides out over them instead
+    var sidebarPinned: Bool { !autoHidesSidebar && sidebarOpen }
+    /// The sidebar is on screen. With auto-hide on it also slides out while a card is dragged off the canvas: it's headed for a board
+    var sidebarVisible: Bool { autoHidesSidebar ? sidebarRevealed || dragging : sidebarOpen }
+    static let autoHidesSidebarKey = "autoHidesSidebar", sidebarOpenKey = "sidebarOpen"
+    /// Open or close the sidebar from the menu or shortcut. With auto-hide on it follows the mouse, so this does nothing
+    func toggleSidebar() { if !autoHidesSidebar { sidebarOpen.toggle() } }
     private(set) var failure: String?
     /// A temporary hint at the top of the window ("Already collected" and the like), gone after a few seconds
     private(set) var notice: Notice?
@@ -167,6 +196,7 @@ final class AppModel {
             collector.completeUnfinishedBodies()
             let canvas = CanvasView(store: store)
             canvas.delegate = self
+            canvas.depth = depth
             self.canvas = canvas
             audio.soundingChanged = { [weak self] in self?.canvas?.sounding = self?.audio.sounding }
             if let view = try? await store.setting(Self.libraryViewKey, as: LibraryView.self) { libraryView = view }
