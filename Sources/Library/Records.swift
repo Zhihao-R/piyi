@@ -161,12 +161,15 @@ public struct Vector: Codable, Sendable, FetchableRecord, PersistableRecord {
     public var model: String
     public var basis: String
     public var data: Data
+    /// Vectors of a long text's passages, end to end, each as long as data; nil for short content
+    public var passages: Data?
 
-    public init(cardID: Int64, model: String, basis: String, values: [Float]) {
+    public init(cardID: Int64, model: String, basis: String, values: [Float], passages: [[Float]] = []) {
         self.cardID = cardID
         self.model = model
         self.basis = basis
         data = values.withUnsafeBufferPointer { Data(buffer: $0) }
+        self.passages = passages.isEmpty ? nil : Array(passages.joined()).withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
     public static let databaseTableName = "vector"

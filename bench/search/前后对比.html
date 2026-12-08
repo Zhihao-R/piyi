@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>搜索改了什么 · 前后对比</title>
+<style>
+  :root {
+    --ink: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6; --line: #e5e5ea; --node: #f5f5f7; --paper: #fff;
+    --bad: #c4302b; --bad-bg: #fdecea; --good: #1a7f37; --good-bg: #e6f4ea; --accent: #0a66c2;
+    --proto: #a86a00; --proto-bg: #fdf3e1;
+    /* Who does a step */
+    --rule: #8e8e93; --local: #0a66c2; --judge: #7b4fd6; --writer: #0f8a8a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #f5f5f7; --muted: #a1a1a6; --faint: #6e6e73; --line: #38383a; --node: #2c2c2e; --paper: #1c1c1e;
+      --bad: #ff6b61; --bad-bg: #3a1f1d; --good: #4cc66a; --good-bg: #1b3322; --accent: #4ea1ff;
+      --proto: #f0b44c; --proto-bg: #3a2d14;
+      --rule: #a1a1a6; --local: #4ea1ff; --judge: #a888ff; --writer: #3cc4c4;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 48px 32px 80px; }
+  h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: .5px; }
+  h2 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0; }
+  section { padding: 40px 0; border-top: 1px solid var(--line); }
+  section:first-of-type { border-top: 0; padding-top: 0; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 12px; }
+
+  .kpis { display: flex; gap: 56px; margin-top: 28px; flex-wrap: wrap; }
+  .kpi .label { color: var(--muted); font-size: 13px; }
+  .kpi .value { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kpi .value .from { color: var(--faint); font-weight: 400; }
+  .kpi .value .to { color: var(--faint); font-weight: 300; margin: 0 12px; }
+
+  /* Flowcharts */
+  svg.chart { width: 100%; height: auto; margin-top: 22px; overflow: visible; }
+  .chart text { font-family: -apple-system, "PingFang SC", sans-serif; fill: var(--ink); }
+  .chart .box { fill: var(--node); }
+  .chart .t { font-size: 15px; font-weight: 600; }
+  .chart .who { font-size: 12.5px; font-weight: 600; }
+  .chart .d { font-size: 12.5px; fill: var(--muted); }
+  .chart .m { font-size: 12.5px; font-weight: 600; }
+  .chart .sep { stroke: var(--line); }
+  .chart .edge { stroke: var(--faint); stroke-width: 1.5; fill: none; }
+  .chart .edge-label { font-size: 12.5px; fill: var(--muted); }
+  .chart .pill { fill: none; stroke: var(--faint); stroke-width: 1.5; }
+  .chart .badge circle { fill: var(--good); }
+  .chart .badge text { fill: #fff; font-size: 12px; font-weight: 700; text-anchor: middle; }
+  .chart .badge.proto circle { fill: var(--paper); stroke: var(--proto); stroke-width: 1.5; stroke-dasharray: 3 2; }
+  .chart .badge.proto text { fill: var(--proto); }
+  .rule { fill: var(--rule) !important; } .local { fill: var(--local) !important; }
+  .judge { fill: var(--judge) !important; } .writer { fill: var(--writer) !important; }
+
+  .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 22px; }
+  .legend div { font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .legend b { display: block; color: var(--ink); font-size: 14px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+  .marks { margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .marks .g { color: var(--good); font-weight: 600; } .marks .p { color: var(--proto); font-weight: 600; }
+
+  /* Cost table */
+  table.cost { width: 100%; border-collapse: collapse; margin-top: 18px; font-variant-numeric: tabular-nums; }
+  .cost th { text-align: left; color: var(--muted); font-weight: 400; font-size: 13px; padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); }
+  .cost td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .cost td.big { font-size: 17px; font-weight: 600; white-space: nowrap; }
+  .cost td.big small { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
+  .cost td small { color: var(--muted); }
+
+  /* Before / after rows */
+  .change { padding: 28px 0; border-top: 1px solid var(--line); }
+  .change:first-of-type { border-top: 0; padding-top: 14px; }
+  .change h3 { font-size: 17px; margin: 0; }
+  .change h3 .no { color: var(--good); margin-right: 6px; }
+  .change h3 .no.proto { color: var(--proto); }
+  .change .where { color: var(--muted); font-size: 13px; margin: 2px 0 6px; }
+  .change .after { color: var(--muted); font-size: 13px; margin: 12px 0 0 44px; }
+  .flow { display: flex; align-items: stretch; margin-top: 10px; }
+  .flow .tag { flex: 0 0 44px; font-size: 13px; color: var(--muted); padding-top: 10px; }
+  .flow .tag.now { color: var(--good); font-weight: 600; }
+  .flow .tag.proto { color: var(--proto); font-weight: 600; }
+  .steps { display: grid; grid-template-columns: 170px 28px minmax(0, 1fr) 28px minmax(0, 1fr) 28px minmax(0, 1.1fr); align-items: center; flex: 1; min-width: 0; }
+  .node { background: var(--node); border-radius: 8px; padding: 8px 12px; font-size: 14px; line-height: 1.45; }
+  .node small { display: block; color: var(--muted); font-size: 12px; }
+  .node.q { background: none; padding-left: 0; font-weight: 600; }
+  .node.bad { background: var(--bad-bg); color: var(--bad); }
+  .node.good { background: var(--good-bg); color: var(--good); }
+  .node.proto { background: var(--proto-bg); color: var(--proto); }
+  .node.result { background: none; border-left: 3px solid var(--faint); border-radius: 0; padding: 4px 0 4px 12px; }
+  .node.result.bad { border-color: var(--bad); color: var(--bad); }
+  .node.result.good { border-color: var(--good); color: var(--ink); }
+  .node.result.good b { color: var(--good); }
+  .arrow { color: var(--faint); font-size: 16px; text-align: center; }
+
+  table.bars { width: 100%; border-collapse: collapse; margin-top: 18px; font-variant-numeric: tabular-nums; }
+  .bars td { padding: 7px 0; vertical-align: middle; border-bottom: 1px solid var(--line); }
+  .bars td.name { width: 150px; font-size: 14px; }
+  .bars td.name small { color: var(--muted); display: block; font-size: 12px; }
+  .bars td.num { width: 120px; text-align: right; font-size: 14px; white-space: nowrap; }
+  .bars td.num .from { color: var(--faint); }
+  .track { position: relative; height: 18px; margin: 0 16px; }
+  .track .before, .track .now { position: absolute; left: 0; height: 8px; border-radius: 4px; }
+  .track .before { top: 0; background: var(--line); }
+  .track .now { top: 10px; background: var(--good); }
+  .barlegend { color: var(--muted); font-size: 13px; margin-top: 10px; display: flex; gap: 18px; }
+  .barlegend i { display: inline-block; width: 18px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
+
+  ul.plain { margin: 10px 0 0; padding-left: 18px; }
+  ul.plain li { margin: 4px 0; }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; color: var(--accent); font-size: 15px; }
+  table.rounds { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .rounds th { text-align: left; color: var(--muted); font-weight: 400; font-size: 13px; border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0; }
+  .rounds td { border-bottom: 1px solid var(--line); padding: 8px 10px 8px 0; vertical-align: top; }
+  .keep { color: var(--good); } .drop { color: var(--bad); } .pro { color: var(--proto); }
+
+  @media (max-width: 760px) {
+    .legend { grid-template-columns: 1fr 1fr; }
+    .steps { grid-template-columns: 1fr; row-gap: 4px; }
+    .steps .arrow { text-align: left; transform: rotate(90deg); width: 16px; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<section>
+  <h1>搜索改了什么</h1>
+  <p class="sub">9 轮迭代的前后对比 · 2026-12-07</p>
+  <div class="kpis">
+    <div class="kpi"><div class="label">练习集 73 题</div><div class="value"><span class="from">0.72</span><span class="to">→</span>0.86</div></div>
+    <div class="kpi"><div class="label">单独留出的 40 题（迭代时没看过题目）</div><div class="value"><span class="from">0.69</span><span class="to">→</span>0.92</div></div>
+    <div class="kpi"><div class="label">问收藏里没有的东西，平均摆出几张卡</div><div class="value"><span class="from">6.4</span><span class="to">→</span>0.4</div></div>
+  </div>
+  <p class="note">分数：前 8 张里想要的卡找得多全、排得多靠前，满分 1。都是接了云端模型的正常用法，不含尚未接入的原型。</p>
+</section>
+
+<section>
+  <h2>搜索一次，每一步由谁完成</h2>
+  <p class="sub">方框左边的颜色条表示由谁完成；右上角的编号是这次改过的地方，对应下文。</p>
+
+  <svg class="chart" viewBox="0 0 1090 290" role="img" aria-label="搜索流程图">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="var(--faint)"/>
+      </marker>
+    </defs>
+
+    <!-- Start -->
+    <rect class="pill" x="0" y="122" width="100" height="36" rx="18"/>
+    <text x="50" y="145" text-anchor="middle" style="font-size:14px">输入一句话</text>
+    <path class="edge" d="M100,140 H124" marker-end="url(#arr)"/>
+
+    <!-- 1 Understand -->
+    <g transform="translate(130,60)">
+      <rect class="box" width="200" height="160" rx="10"/>
+      <rect class="rule" x="0" y="0" width="5" height="80" rx="2"/>
+      <rect class="judge" x="0" y="80" width="5" height="80" rx="2"/>
+      <text class="t" x="18" y="28">1 理解这句话</text>
+      <text class="who rule" x="18" y="50">● 规则（本机）</text>
+      <text class="who judge" x="18" y="68">● Jev（云端判断）</text>
+      <text class="d" x="18" y="92">分出要找的内容，以及</text>
+      <text class="d" x="18" y="110">时间、类型、颜色条件</text>
+      <line class="sep" x1="18" x2="186" y1="124" y2="124"/>
+      <text class="m" x="18" y="146">约 0.5 秒 · 0.00002 美元</text>
+      <g class="badge" transform="translate(166,0)"><circle r="11"/><text y="4">②</text></g>
+      <g class="badge" transform="translate(192,0)"><circle r="11"/><text y="4">③</text></g>
+    </g>
+    <path class="edge" d="M330,140 H364" marker-end="url(#arr)"/>
+
+    <!-- 2 Coarse -->
+    <g transform="translate(370,60)">
+      <rect class="box" width="200" height="160" rx="10"/>
+      <rect class="local" x="0" y="0" width="5" height="160" rx="2"/>
+      <text class="t" x="18" y="28">2 本机粗排</text>
+      <text class="who local" x="18" y="50">● Qwen3 向量模型（本机）</text>
+      <text class="d" x="18" y="74">按意思和原词，从全部卡</text>
+      <text class="d" x="18" y="92">里挑出约 30 张候选</text>
+      <line class="sep" x1="18" x2="186" y1="124" y2="124"/>
+      <text class="m" x="18" y="146">约 0.4 秒 · 不花钱</text>
+      <g class="badge" transform="translate(166,0)"><circle r="11"/><text y="4">④</text></g>
+      <g class="badge proto" transform="translate(192,0)"><circle r="11"/><text y="4">⑥</text></g>
+    </g>
+    <path class="edge" d="M570,140 H604" marker-end="url(#arr)"/>
+
+    <!-- 3 Rerank -->
+    <g transform="translate(610,60)">
+      <rect class="box" width="200" height="160" rx="10"/>
+      <rect class="judge" x="0" y="0" width="5" height="110" rx="2"/>
+      <rect class="writer" x="0" y="110" width="5" height="50" rx="2"/>
+      <text class="t" x="18" y="28">3 云端重排</text>
+      <text class="who judge" x="18" y="50">● Jev（云端判断）</text>
+      <text class="d" x="18" y="74">逐张判断相关程度，</text>
+      <text class="d" x="18" y="92">只留下相关的</text>
+      <text class="who writer" x="18" y="114">要看图时换 DeepSeek</text>
+      <line class="sep" x1="18" x2="186" y1="124" y2="124"/>
+      <text class="m" x="18" y="146">0.0004 美元，看图 0.0017</text>
+      <g class="badge" transform="translate(166,0)"><circle r="11"/><text y="4">①</text></g>
+      <g class="badge" transform="translate(192,0)"><circle r="11"/><text y="4">④</text></g>
+    </g>
+
+    <!-- Branch -->
+    <path class="edge" d="M810,140 H834 V64 H878" marker-end="url(#arr)"/>
+    <path class="edge" d="M834,140 V216 H878" marker-end="url(#arr)"/>
+    <text class="edge-label" x="842" y="56">找卡</text>
+    <text class="edge-label" x="842" y="208">提问</text>
+
+    <!-- 4a Find -->
+    <g transform="translate(884,14)">
+      <rect class="box" width="200" height="100" rx="10"/>
+      <rect class="rule" x="0" y="0" width="5" height="100" rx="2"/>
+      <text class="t" x="18" y="28">卡片聚到眼前</text>
+      <text class="who rule" x="18" y="50">● 本机</text>
+      <line class="sep" x1="18" x2="186" y1="64" y2="64"/>
+      <text class="m" x="18" y="86">从输入到结果约 1 秒</text>
+    </g>
+
+    <!-- 4b Ask -->
+    <g transform="translate(884,166)">
+      <rect class="box" width="200" height="110" rx="10"/>
+      <rect class="writer" x="0" y="0" width="5" height="110" rx="2"/>
+      <text class="t" x="18" y="28">写回答</text>
+      <text class="who writer" x="18" y="50">● DeepSeek（云端生成）</text>
+      <text class="d" x="18" y="72">只根据筛过的卡回答</text>
+      <line class="sep" x1="18" x2="186" y1="84" y2="84"/>
+      <text class="m" x="18" y="102">约 2 秒 · 0.0004 美元</text>
+      <g class="badge" transform="translate(192,0)"><circle r="11"/><text y="4">⑤</text></g>
+    </g>
+  </svg>
+
+  <div class="legend">
+    <div><b><i style="background:var(--rule)"></i>规则（本机代码）</b>写死的判断逻辑，不花钱，瞬间完成</div>
+    <div><b><i style="background:var(--local)"></i>本机向量模型</b>Qwen3-Embedding 0.6B，在你的 Mac 上运行，不花钱</div>
+    <div><b><i style="background:var(--judge)"></i>云端判断模型 Jev</b>大模型，只给每个选项打概率、不写字，所以便宜、快</div>
+    <div><b><i style="background:var(--writer)"></i>云端生成模型 DeepSeek</b>大模型 DeepSeek v4.1 Flash，负责写字和看图</div>
+  </div>
+  <p class="marks"><span class="g">①～⑤</span> 已生效　<span class="p">⑥</span> 原型，还没接入　·　没接云端模型时：第 1 步只用规则，第 3 步跳过，提问不写回答，全程不花钱。</p>
+</section>
+
+<section>
+  <h2>收藏一张卡时，提前准备好什么</h2>
+  <p class="sub">每张卡只做一次。搜索时比对的标题、描述、要点和向量，都是这时准备的。</p>
+
+  <svg class="chart" viewBox="0 0 1060 190" role="img" aria-label="收藏流程图">
+    <rect class="pill" x="0" y="72" width="100" height="36" rx="18"/>
+    <text x="50" y="95" text-anchor="middle" style="font-size:14px">收进一张卡</text>
+    <path class="edge" d="M100,90 H124" marker-end="url(#arr)"/>
+
+    <g transform="translate(130,14)">
+      <rect class="box" width="200" height="152" rx="10"/>
+      <rect class="rule" x="0" y="0" width="5" height="152" rx="2"/>
+      <text class="t" x="18" y="28">提取内容</text>
+      <text class="who rule" x="18" y="50">● 本机为主</text>
+      <text class="d" x="18" y="74">网页正文、字幕、图中文字、</text>
+      <text class="d" x="18" y="92">音视频转录、画面颜色</text>
+      <line class="sep" x1="18" x2="186" y1="114" y2="114"/>
+      <text class="m" x="18" y="138">不花钱</text>
+    </g>
+    <path class="edge" d="M330,90 H364" marker-end="url(#arr)"/>
+
+    <g transform="translate(370,14)">
+      <rect class="box" width="200" height="152" rx="10"/>
+      <rect class="writer" x="0" y="0" width="5" height="152" rx="2"/>
+      <text class="t" x="18" y="28">写标题和要点</text>
+      <text class="who writer" x="18" y="50">● DeepSeek（云端生成）</text>
+      <text class="d" x="18" y="74">标题、描述、标签；正文</text>
+      <text class="d" x="18" y="92">1500 字以上再读全文写要点</text>
+      <line class="sep" x1="18" x2="186" y1="114" y2="114"/>
+      <text class="m" x="18" y="138">约 0.0002 美元 / 张</text>
+    </g>
+    <path class="edge" d="M570,90 H604" marker-end="url(#arr)"/>
+
+    <g transform="translate(610,14)">
+      <rect class="box" width="200" height="152" rx="10"/>
+      <rect class="local" x="0" y="0" width="5" height="152" rx="2"/>
+      <text class="t" x="18" y="28">算向量</text>
+      <text class="who local" x="18" y="50">● Qwen3 向量模型（本机）</text>
+      <text class="d" x="18" y="74">标题、描述、标签、要点、</text>
+      <text class="d" x="18" y="92">正文前 600 字 → 一个向量</text>
+      <line class="sep" x1="18" x2="186" y1="114" y2="114"/>
+      <text class="m" x="18" y="138">约 0.3 秒 / 张 · 不花钱</text>
+      <g class="badge" transform="translate(166,0)"><circle r="11"/><text y="4">④</text></g>
+      <g class="badge proto" transform="translate(192,0)"><circle r="11"/><text y="4">⑥</text></g>
+    </g>
+    <path class="edge" d="M810,90 H854" marker-end="url(#arr)"/>
+
+    <g transform="translate(860,48)">
+      <rect class="box" width="200" height="84" rx="10"/>
+      <rect class="rule" x="0" y="0" width="5" height="84" rx="2"/>
+      <text class="t" x="18" y="28">存进资料库</text>
+      <text class="d" x="18" y="52">都存在你的 Mac 上</text>
+    </g>
+  </svg>
+  <p class="marks">④ 要点也放进算向量的文字　<span class="p">⑥</span> 原型：长文每 400 字再各算一个向量</p>
+</section>
+
+<section>
+  <h2>搜一次多少钱</h2>
+  <p class="sub">实测：113 句搜索全部真实跑一遍，不用缓存，提问类连回答也真实生成。按应用默认设置（OpenRouter）。</p>
+  <table class="cost">
+    <tr><th>哪种搜索</th><th>一次多少钱</th><th>多久出结果</th><th>钱花在哪</th></tr>
+    <tr><td>找卡<br><small>绝大多数搜索，占 84 / 113</small></td><td class="big">0.0004 美元<small>约 0.003 元</small></td><td>约 1 秒</td><td>Jev 判断约 30 张候选卡；理解句子只占 0.00002</td></tr>
+    <tr><td>找卡，要看图才能判断<br><small>如「背对着观众的人」，占 9 / 113</small></td><td class="big">0.0017 美元<small>约 0.012 元</small></td><td>约 2 秒</td><td>改由 DeepSeek 看最多 12 张缩略图来判断</td></tr>
+    <tr><td>提问<br><small>如「留白是什么意思」，占 20 / 113</small></td><td class="big">0.0008 美元<small>约 0.006 元</small></td><td>约 3.5 秒</td><td>一半筛卡，一半 DeepSeek 写回答</td></tr>
+    <tr><td>没接云端模型</td><td class="big">0</td><td>约 0.4 秒</td><td>只用规则和本机向量模型</td></tr>
+  </table>
+  <p class="note">按 1 美元约 7 元换算。每天搜 50 次约 0.02～0.04 美元；收藏一张卡另花约 0.0002 美元，只花一次。这 9 轮让重排多看了要点和段落、提问多了一道筛卡，单次成本略增，量级不变。</p>
+</section>
+
+<section>
+  <h2>每处改动，前后各走一遍</h2>
+  <p class="sub">都是测试里的真实搜索句和真实结果。红色是出问题的那一步，绿色是改过的那一步。</p>
+
+  <div class="change" id="c1">
+    <h3><span class="no">①</span>重排时只问内容，不问条件</h3>
+    <div class="where">第 3 步 云端重排</div>
+    <div class="flow"><div class="tag">之前</div><div class="steps">
+      <div class="node q">最近收的咖啡</div><div class="arrow">→</div>
+      <div class="node">筛出 14 天内收的</div><div class="arrow">→</div>
+      <div class="node bad">问 Jev：和「最近收的咖啡」相关吗？<small>卡片上看不出收藏时间</small></div><div class="arrow">→</div>
+      <div class="node result bad">全判不相关，<b>0 张</b></div>
+    </div></div>
+    <div class="flow"><div class="tag now">现在</div><div class="steps">
+      <div class="node q">最近收的咖啡</div><div class="arrow">→</div>
+      <div class="node">筛出 14 天内收的</div><div class="arrow">→</div>
+      <div class="node good">问 Jev：和「咖啡」相关吗？</div><div class="arrow">→</div>
+      <div class="node result good">蓝山咖啡、馥芮白，<b>2 张都对</b></div>
+    </div></div>
+    <p class="after">带条件的题 0.51 → 0.93。</p>
+  </div>
+
+  <div class="change" id="c2">
+    <h3><span class="no">②</span>模型猜的类型不再拿来筛</h3>
+    <div class="where">第 1 步 理解这句话</div>
+    <div class="flow"><div class="tag">之前</div><div class="steps">
+      <div class="node q">上个月收的电影</div><div class="arrow">→</div>
+      <div class="node bad">Jev：限定了「视频」</div><div class="arrow">→</div>
+      <div class="node">只看视频卡</div><div class="arrow">→</div>
+      <div class="node result bad">讲电影的网页全被筛掉，<b>0 张</b></div>
+    </div></div>
+    <div class="flow"><div class="tag now">现在</div><div class="steps">
+      <div class="node q">上个月收的电影</div><div class="arrow">→</div>
+      <div class="node good">句子里没有「视频」这类词，不按类型筛</div><div class="arrow">→</div>
+      <div class="node">筛出上个月收的</div><div class="arrow">→</div>
+      <div class="node result good">地心引力、降临、蜘蛛侠：平行宇宙……<b>5 张，4 张对</b></div>
+    </div></div>
+    <p class="after">要看图才能判断的、或指定了颜色的，仍只看图片卡。</p>
+  </div>
+
+  <div class="change" id="c3">
+    <h3><span class="no">③</span>认出「去年」「三月份」「2025 年」</h3>
+    <div class="where">第 1 步 理解这句话（规则）</div>
+    <div class="flow"><div class="tag">之前</div><div class="steps">
+      <div class="node q">去年收的猫</div><div class="arrow">→</div>
+      <div class="node bad">规则认不出「去年」<small>不筛时间，「去年」留在要找的内容里</small></div><div class="arrow">→</div>
+      <div class="node">问 Jev：和「去年 猫」相关吗？</div><div class="arrow">→</div>
+      <div class="node result bad">全判不相关，<b>0 张</b></div>
+    </div></div>
+    <div class="flow"><div class="tag now">现在</div><div class="steps">
+      <div class="node q">去年收的猫</div><div class="arrow">→</div>
+      <div class="node good">去年 = 2025 年</div><div class="arrow">→</div>
+      <div class="node">只看 2025 年收的，问 Jev：和「猫」相关吗？</div><div class="arrow">→</div>
+      <div class="node result good">猫、三色猫、土耳其安哥拉猫……<b>11 张</b></div>
+    </div></div>
+    <p class="after">Jev 判断「不是时间条件」时不动，比如「三月的樱花」。</p>
+  </div>
+
+  <div class="change" id="c4">
+    <h3><span class="no">④</span>长文的要点和相关段落也拿来比对</h3>
+    <div class="where">第 2 步 本机粗排、第 3 步 云端重排</div>
+    <div class="flow"><div class="tag">之前</div><div class="steps">
+      <div class="node q">自行车比赛里的兴奋剂丑闻</div><div class="arrow">→</div>
+      <div class="node">捞到「环法自行车赛」</div><div class="arrow">→</div>
+      <div class="node bad">Jev 只看一行简介<small>简介只讲赛事历史</small></div><div class="arrow">→</div>
+      <div class="node result bad">判不相关，<b>0 张</b></div>
+    </div></div>
+    <div class="flow"><div class="tag now">现在</div><div class="steps">
+      <div class="node q">自行车比赛里的兴奋剂丑闻</div><div class="arrow">→</div>
+      <div class="node">捞到「环法自行车赛」</div><div class="arrow">→</div>
+      <div class="node good">Jev 看简介、要点，和正文里讲兴奋剂的那段</div><div class="arrow">→</div>
+      <div class="node result good">环法自行车赛，<b>排第一</b></div>
+    </div></div>
+    <p class="after">要点也放进了算向量的文字。长内容后半段的题 0.40 → 0.64。</p>
+  </div>
+
+  <div class="change" id="c5">
+    <h3><span class="no">⑤</span>写回答前，先筛掉无关卡</h3>
+    <div class="where">提问时的第 3 步和写回答</div>
+    <div class="flow"><div class="tag">之前</div><div class="steps">
+      <div class="node q">ristretto 和 lungo 的区别</div><div class="arrow">→</div>
+      <div class="node">本机粗排挑出候选</div><div class="arrow">→</div>
+      <div class="node bad">不经重排，前 16 张直接交给 DeepSeek</div><div class="arrow">→</div>
+      <div class="node result bad">等宽字体、行距、字符间距……<b>16 张无关卡摆在眼前</b></div>
+    </div></div>
+    <div class="flow"><div class="tag now">现在</div><div class="steps">
+      <div class="node q">ristretto 和 lungo 的区别</div><div class="arrow">→</div>
+      <div class="node">本机粗排挑出候选</div><div class="arrow">→</div>
+      <div class="node good">Jev 先筛一遍，沾点边以上的留下</div><div class="arrow">→</div>
+      <div class="node result good">只剩「浓缩咖啡」，<b>DeepSeek 据它回答</b></div>
+    </div></div>
+    <p class="after">「个人所得税怎么申报」：之前摆出泰勒·斯威夫特、泰拉瑞亚等 16 张，现在 0 张，DeepSeek 直接说没收过相关的。</p>
+  </div>
+
+  <div class="change" id="c6">
+    <h3><span class="no proto">⑥</span>长文按段落算向量（原型，还没接入）</h3>
+    <div class="where">收藏时算向量、第 2 步 本机粗排 · 需要你决定</div>
+    <div class="flow"><div class="tag now">现在</div><div class="steps">
+      <div class="node q">潜能和实现的区分</div><div class="arrow">→</div>
+      <div class="node bad">一张卡只有一个向量<small>只代表标题、描述、要点和正文开头</small></div><div class="arrow">→</div>
+      <div class="node">「亚里士多德」没进前 60</div><div class="arrow">→</div>
+      <div class="node result bad">找不到</div>
+    </div></div>
+    <div class="flow"><div class="tag proto">原型</div><div class="steps">
+      <div class="node q">潜能和实现的区分</div><div class="arrow">→</div>
+      <div class="node proto">正文每 400 字一段，各算一个向量</div><div class="arrow">→</div>
+      <div class="node">后半段讲「潜能性和实际性」的那段对上</div><div class="arrow">→</div>
+      <div class="node result good">亚里士多德，<b>排第一</b></div>
+    </div></div>
+    <p class="after">接了云端模型时只多 0.01 分；没接云端模型时，长内容题 0.66 → 0.89。代价：收藏时算向量的量约翻倍，还要改本机存向量的方式。</p>
+  </div>
+</section>
+
+<section>
+  <h2>分题型前后</h2>
+  <p class="sub">练习集，接了云端模型。</p>
+  <table class="bars">
+    <tr><td class="name">带条件<small>最近收的咖啡</small></td><td><div class="track"><div class="before" style="width:51%"></div><div class="now" style="width:93%"></div></div></td><td class="num"><span class="from">0.51</span> → 0.93</td></tr>
+    <tr><td class="name">长内容后半段<small>猫不能吃哪些水果</small></td><td><div class="track"><div class="before" style="width:40%"></div><div class="now" style="width:64%"></div></div></td><td class="num"><span class="from">0.40</span> → 0.64</td></tr>
+    <tr><td class="name">看图<small>背对着观众的人</small></td><td><div class="track"><div class="before" style="width:78%"></div><div class="now" style="width:85%"></div></div></td><td class="num"><span class="from">0.78</span> → 0.85</td></tr>
+    <tr><td class="name">描述性<small>安静的房间，一个人</small></td><td><div class="track"><div class="before" style="width:82%"></div><div class="now" style="width:87%"></div></div></td><td class="num"><span class="from">0.82</span> → 0.87</td></tr>
+    <tr><td class="name">英文<small>quiet interior painting</small></td><td><div class="track"><div class="before" style="width:73%"></div><div class="now" style="width:78%"></div></div></td><td class="num"><span class="from">0.73</span> → 0.78</td></tr>
+    <tr><td class="name">提问<small>留白是什么意思</small></td><td><div class="track"><div class="before" style="width:95%"></div><div class="now" style="width:97%"></div></div></td><td class="num"><span class="from">0.95</span> → 0.97</td></tr>
+    <tr><td class="name">短词<small>侘寂</small></td><td><div class="track"><div class="before" style="width:97%"></div><div class="now" style="width:98%"></div></div></td><td class="num"><span class="from">0.97</span> → 0.98</td></tr>
+  </table>
+  <div class="barlegend"><span><i style="background:var(--line)"></i>之前</span><span><i style="background:var(--good)"></i>现在</span></div>
+  <p class="note">「库里没有」的题看摆出几张卡：平均 6.4 张 → 0.4 张。</p>
+</section>
+
+<section>
+  <h2>还没解决的</h2>
+  <ul class="plain">
+    <li>看图的题：重排时附图是成批一起问的，候选一变，结果就跟着晃。</li>
+    <li>「黑白街拍」被限定成只看图片，但库里只有讲摄影师的网页。</li>
+    <li>「穿过海峡连接欧亚两洲的海底隧道」：文章里只有一个小标题提到，仍然找不到。</li>
+    <li>试过「原词匹配时，越稀有的词权重越高」，分数没涨，撤了。</li>
+  </ul>
+</section>
+
+<section>
+  <details>
+    <summary>附录：每轮明细和测法</summary>
+    <table class="rounds">
+      <tr><th>轮</th><th>改动</th><th>练习集</th><th>留出组</th><th>结论</th><th>改的文件</th></tr>
+      <tr><td>0</td><td>基线</td><td>0.722</td><td>0.692</td><td></td><td></td></tr>
+      <tr><td>1</td><td>重排只问内容，不问条件</td><td>0.762</td><td>0.717</td><td class="keep">留</td><td>Searcher.swift</td></tr>
+      <tr><td>2</td><td>模型猜的类型不再拿来筛（图片除外）</td><td>0.790</td><td>0.778</td><td class="keep">留</td><td>Query.swift</td></tr>
+      <tr><td>3</td><td>重排时看要点</td><td>0.809</td><td>0.778</td><td class="keep">留</td><td>Searcher.swift、Ranking.swift</td></tr>
+      <tr><td>4</td><td>重排时看正文里最相关的一段</td><td>0.809</td><td>0.828</td><td class="keep">留</td><td>Searcher.swift</td></tr>
+      <tr><td>5</td><td>认出具体日期</td><td>0.823</td><td>0.873</td><td class="keep">留</td><td>Query.swift、Ranking.swift，加了测试</td></tr>
+      <tr><td>6</td><td>要点参与算向量</td><td>0.835</td><td>0.864</td><td class="keep">留（只看召回的本机模式两组都涨）</td><td>Prompt.swift</td></tr>
+      <tr><td>7</td><td>原词按稀有程度加权</td><td>0.825</td><td>0.860</td><td class="drop">撤</td><td></td></tr>
+      <tr><td>8</td><td>长文按段落算向量</td><td>0.866</td><td>0.912</td><td class="pro">原型</td><td>Ranking.swift（只有打分部分）</td></tr>
+      <tr><td>9</td><td>写回答前先筛卡</td><td>0.869</td><td>0.911</td><td class="keep">留</td><td>Searcher.swift</td></tr>
+      <tr><td></td><td>现在应用里生效的（不含第 8 轮原型）</td><td>0.856</td><td>0.915</td><td></td><td></td></tr>
+    </table>
+    <ul class="plain">
+      <li>第 8、9 轮的分数含段落向量原型。</li>
+      <li>卡片库 938 张：示例画板 55 张，中文维基条目 883 张（18 篇全文）。</li>
+      <li>练习集 73 题，可以看明细；留出组 40 题，由不参与迭代的子代理出题和标注，迭代时只看总分。标注都由模型完成，没有人工复核。</li>
+      <li>云端花费累计 0.34 美元（上限 2 美元），含这次成本实测的 0.065 美元。</li>
+      <li>代码改动尚未提交；每轮的代码差异在 <code>bench/search/patches/</code>，经过记录在 <code>bench/search/日志.md</code>。</li>
+    </ul>
+  </details>
+</section>
+
+</main>
+</body>
+</html>

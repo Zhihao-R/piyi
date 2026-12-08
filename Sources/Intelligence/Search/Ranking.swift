@@ -16,11 +16,15 @@ public struct SearchCard: Sendable {
     public var brief: String
     /// Cover file: a small image is attached for the model when it needs to see the image
     public var cover: String?
+    /// Key points of long content, which cover the whole text: reranking reads them, so a card isn't judged unrelated over something only its second half says
+    public var points: String?
+    /// Embeddings of passages of a long text beyond its opening, one per stretch of about 400 characters: a card scores by its best passage when that beats the card as a whole
+    public var passages: [[Float]] = []
 
     public init(id: Int64, kind: Kind, collectedAt: Date, text: String, colors: [ColorName: Float]?, vector: [Float]?,
-                boards: Set<Int64> = [], brief: String = "", cover: String? = nil) {
+                boards: Set<Int64> = [], brief: String = "", cover: String? = nil, points: String? = nil) {
         (self.id, self.kind, self.collectedAt, self.text, self.colors, self.vector) = (id, kind, collectedAt, text, colors, vector)
-        (self.boards, self.brief, self.cover) = (boards, brief, cover)
+        (self.boards, self.brief, self.cover, self.points) = (boards, brief, cover, points)
     }
 }
 
@@ -28,6 +32,9 @@ public struct SearchCard: Sendable {
 public enum Ranking {
     /// At most how many to show
     public static let maxResults = 24
+    /// Taken off a passage's score: a long text has many passages, so one of them matches by chance more often than a whole card does
+    /// 0.5 kept long texts from crowding broad searches without losing what only their second half says (benchmark round 8: 0, 0.5, 1 compared)
+    static let passageHandicap = 0.5
     /// Cutoff: no lower than floor, and no lower than relative times the top score. A very specific query keeps only the truly relevant few; a broad one gets more
     public struct Cutoff: Sendable {
         public var floor: Double, relative: Double
@@ -53,9 +60,14 @@ public enum Ranking {
         if let vector, !q.semantic.isEmpty, !known.isEmpty {
             let mean = known.reduce(0, +) / Double(known.count)
             let std = max(0.01, sqrt(known.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(known.count)))
+            // Passages are measured against all passages in the library, on the same "standard deviations above average" ruler as whole cards
+            let passageSims = cards.flatMap { $0.passages.map { Double(dot(vector, $0)) } }
+            let pMean = passageSims.isEmpty ? 0 : passageSims.reduce(0, +) / Double(passageSims.count)
+            let pStd = passageSims.isEmpty ? 1 : max(0.01, sqrt(passageSims.map { ($0 - pMean) * ($0 - pMean) }.reduce(0, +) / Double(passageSims.count)))
             return pool.compactMap { card -> Scored? in
                 guard colorOK(card, q) else { return nil }
-                let z = card.vector.map { (Double(dot(vector, $0)) - mean) / std } ?? -1
+                let whole = card.vector.map { (Double(dot(vector, $0)) - mean) / std } ?? -1
+                let z = max(whole, (card.passages.map { (Double(dot(vector, $0)) - pMean) / pStd }.max() ?? -.infinity) - passageHandicap)
                 let color = q.colors.isEmpty ? 0 : 2.5 * colorScore(card, q) - 0.3
                 let l = lexical(card, q)
                 return (card.id, z + 0.6 * l + color, card.vector == nil && l == 1)
@@ -86,6 +98,7 @@ public enum Ranking {
         let since = q.since(now)
         return cards.filter { card in
             (q.kinds.isEmpty || q.kinds.contains(card.kind)) && (since.map { card.collectedAt >= $0 } ?? true)
+                && (q.period.map { $0.contains(card.collectedAt) } ?? true)
                 && { if case .board(let b) = q.scope { card.boards.contains(b) } else { true } }()
         }
     }

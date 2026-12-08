@@ -199,6 +199,10 @@ enum Schema {
             // vectors recompute on their own with the new tags, no need to clear them
             try db.execute(sql: "UPDATE card SET understoodBasis = NULL WHERE understoodBasis IS NOT NULL")
         }
+        migrator.registerMigration("v14") { db in
+            // Long texts get a vector per passage. Their vector basis now covers the passages, so existing long cards recompute on their own; short ones are untouched
+            try db.alter(table: "vector") { t in t.add(column: "passages", .blob) }
+        }
         return migrator
     }
 

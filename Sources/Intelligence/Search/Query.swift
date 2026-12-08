@@ -41,6 +41,8 @@ public struct Query: Equatable, Sendable {
     public var colors: [ColorName] = []
     /// Only look at what was collected in the last few days
     public var days: Int?
+    /// Only look at what was collected in this stretch of the calendar: 「去年」 (last year), 「三月」 (March), 「2025年」
+    public var period: DateInterval?
     public var kinds: Set<Kind> = []
     public var scope: Scope = .all
     /// Needs the image to judge ("a man who looks like a dog"): attach thumbnails during reranking
@@ -50,7 +52,7 @@ public struct Query: Equatable, Sendable {
 
     /// Looking for the same set of cards: the semantic part and all conditions are the same (intent and whether to see images don't count)
     public func sameSearch(as other: Query) -> Bool {
-        semantic == other.semantic && Set(colors) == Set(other.colors) && days == other.days && kinds == other.kinds && scope == other.scope
+        semantic == other.semantic && Set(colors) == Set(other.colors) && days == other.days && period == other.period && kinds == other.kinds && scope == other.scope
     }
 
     /// Find this sentence by meaning: strip leading and trailing punctuation, lowercase, then split into words for literal matching. Questions and Find cards in discussions don't let the rules split out conditions again
@@ -60,7 +62,7 @@ public struct Query: Equatable, Sendable {
     }
 
     /// No conditions other than scope
-    public var isEmpty: Bool { semantic.isEmpty && colors.isEmpty && days == nil && kinds.isEmpty }
+    public var isEmpty: Bool { semantic.isEmpty && colors.isEmpty && days == nil && period == nil && kinds.isEmpty }
 
     func since(_ now: Date) -> Date? { days.map { now.addingTimeInterval(-Double($0) * 86_400) } }
 }
@@ -80,7 +82,7 @@ public enum QueryRules {
         public var visual: Bool
     }
 
-    public static func parse(_ raw: String, filters: Filters = Filters(), judged: Judged? = nil) -> Query {
+    public static func parse(_ raw: String, filters: Filters = Filters(), judged: Judged? = nil, now: Date = .now) -> Query {
         var q = Query(text: raw)
         q.scope = filters.scope
         var text = raw.lowercased()
@@ -100,7 +102,12 @@ public enum QueryRules {
                 days = min(days ?? d, d)
                 text = text.removingWord(phrase)
             }
-            // The model says time is limited but the rules can't tell how many days (「去年」 last year, 「三月」 March): add no time condition, so the wanted cards aren't filtered out
+            // Calendar stretches: 「去年」, 「三月份」, 「2025年」. Before this the words stayed in what to find and reranking judged every card against 「去年 猫」, keeping none (benchmark round 5)
+            if let (phrase, period) = period(in: text, now: now) {
+                q.period = period
+                text = text.replacingOccurrences(of: phrase, with: " ")
+            }
+            // Still other time words the rules can't place (「双十一那会儿」): add no time condition, so the wanted cards aren't filtered out
         }
         if let d = filters.days { days = min(days ?? d, d) }
         q.days = days
@@ -110,8 +117,6 @@ public enum QueryRules {
             q.kinds.formUnion(kinds)
             text = text.removingWord(word)
         }
-        if let kind = judged?.kind, q.kinds.isEmpty { q.kinds = [kind] }
-        q.kinds.formUnion(filters.kinds)
 
         for f in fillers { text = text.replacingOccurrences(of: f, with: " ") }
 
@@ -127,6 +132,10 @@ public enum QueryRules {
         if let color = judged?.color, !q.colors.contains(color) { q.colors.append(color) }
         if let c = filters.color, !q.colors.contains(c) { q.colors.append(c) }
         q.visual = judged?.visual ?? false
+        // A type the model names with no type word in the sentence is usually the topic, not the kind of card: 「电影」 (films) meant web pages about films,
+        // filtered down to videos it found none (benchmark round 2). Only images are kept: a search that must look at the picture, or names its main color, can only mean images
+        if let kind = judged?.kind, q.kinds.isEmpty, kind == .image, q.visual || !q.colors.isEmpty { q.kinds = [kind] }
+        q.kinds.formUnion(filters.kinds)
 
         // When only color words and connectives are left (「和」 in 「视频和文档」, videos and documents), skip semantics and filter by color and type only
         let semantic = tokenize(leftover).isEmpty ? "" : tidy(text)
@@ -162,6 +171,42 @@ public enum QueryRules {
     ]
     private static let questions = ["都在讲什么", "讲了什么", "说了什么", "是什么意思", "为什么", "有什么区别", "总结一下",
                                     "what is", "what are", "what's", "why", "difference between", "summarize", "sum up"]
+
+    /// The first calendar stretch named in the sentence and the words that name it. Year, month of a year, or a month alone (the latest one not in the future);
+    /// a month needs a number before 「月」 so 「岁月」 and 「月亮」 aren't taken
+    static func period(in text: String, now: Date, calendar: Calendar = .current) -> (String, DateInterval)? {
+        let year = calendar.component(.year, from: now)
+        let numeral = "(\\d{1,2}|十[一二]?|[一二三四五六七八九十])"
+        let patterns: [(String, ([String]) -> (year: Int, month: Int?)?)] = [
+            ("(\\d{4})年" + numeral + "月份?", { m in (Int(m[1])!, month(m[2])) }),
+            ("(今年|去年|前年)" + numeral + "月份?", { m in (year - ["今年": 0, "去年": 1, "前年": 2][m[1]]!, month(m[2])) }),
+            ("(\\d{4})年", { m in (Int(m[1])!, nil) }),
+            ("(今年|去年|前年|this year|last year)", { m in (year - ["今年": 0, "this year": 0, "去年": 1, "last year": 1, "前年": 2][m[1]]!, nil) }),
+            ("(?<![\\d年])" + numeral + "月份?", { m in
+                guard let mo = month(m[1]) else { return nil }
+                return (mo > calendar.component(.month, from: now) ? year - 1 : year, mo)
+            }),
+        ]
+        for (pattern, read) in patterns {
+            guard let match = text.range(of: pattern, options: .regularExpression) else { continue }
+            let found = String(text[match])
+            let regex = try! NSRegularExpression(pattern: pattern)
+            guard let m = regex.firstMatch(in: found, range: NSRange(found.startIndex..., in: found)) else { continue }
+            let groups = (0..<m.numberOfRanges).map { Range(m.range(at: $0), in: found).map { String(found[$0]) } ?? "" }
+            guard let (y, mo) = read(groups), mo.map({ (1...12).contains($0) }) ?? true,
+                  let start = calendar.date(from: DateComponents(year: y, month: mo ?? 1, day: 1)),
+                  let end = calendar.date(byAdding: mo == nil ? .year : .month, value: 1, to: start) else { continue }
+            return (found, DateInterval(start: start, end: min(end, max(start, now))))
+        }
+        return nil
+    }
+
+    private static func month(_ s: String) -> Int? {
+        if let n = Int(s) { return n }
+        let digits = ["一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10]
+        if s.count == 1 { return digits[s] }
+        return s.hasPrefix("十") ? 10 + (digits[String(s.last!)] ?? 0) : nil
+    }
 
     static let timePhrases: [(String, Int)] = [
         ("今天", 1), ("昨天", 2), ("这几天", 5), ("前几天", 7), ("本周", 7), ("这周", 7), ("这个星期", 7),

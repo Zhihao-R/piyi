@@ -113,11 +113,14 @@ public actor Understander {
         guard (try? await store.saveUnderstanding(id, basis: card.contentBasis, generated: generated, colors: colors)) == true else { return }
         if let generated { card.apply(generated) }
 
-        let text = Prompt.vectorText(card), basis = Self.basis(text)
+        let basis = Self.vectorBasis(card)
         if let model = gateway.embeddingModel, vectors[id].map({ $0.model != model || $0.basis != basis }) ?? true {
             do {
-                let values = try await gateway.embed(text, as: .card)
-                try await store.saveVector(Vector(cardID: id, model: model, basis: basis, values: values))
+                let values = try await gateway.embed(Prompt.vectorText(card), as: .card)
+                // A long text also gets a vector per passage, one at a time like everything else here: an hour-long video's transcript takes about 15 seconds
+                var passages: [[Float]] = []
+                for text in Prompt.passageTexts(card) { passages.append(try await gateway.embed(text, as: .card)) }
+                try await store.saveVector(Vector(cardID: id, model: model, basis: basis, values: values, passages: passages))
             } catch is Unavailable {
                 // The local model was deleted: wait until it's downloaded to compute
             } catch {
@@ -149,12 +152,17 @@ public actor Understander {
 
     static func basis(_ text: String) -> String { FileStore.fingerprint(Data(text.utf8)) }
 
+    /// What a card's vectors were computed from: the card's text, and for long content its passages too. Short content keeps the basis it always had, so adding passages recomputes only long cards
+    static func vectorBasis(_ card: Card) -> String {
+        basis(([Prompt.vectorText(card)] + Prompt.passageTexts(card)).joined(separator: "\n"))
+    }
+
     /// What's left to do: title and description not generated for the current content, embeddings not computed with the current model and text. Failed understanding waits for your retry; cards with no fetched content aren't understood,
     /// nothing is done. Sorting also uses this to judge whether understanding is done; both share one piece of code
     static func pending(_ card: Card, vector: (model: String, basis: String)?, model: String?) -> (generate: Bool, vector: Bool) {
         guard card.understandError == nil, !card.isEmpty else { return (false, false) }
         return (card.understoodBasis != card.contentBasis,
-                model != nil && vector.map { $0.model != model || $0.basis != basis(Prompt.vectorText(card)) } ?? true)
+                model != nil && vector.map { $0.model != model || $0.basis != vectorBasis(card) } ?? true)
     }
 
     /// Understanding is done: not failed, something to understand, the embedding model present, and nothing left to do

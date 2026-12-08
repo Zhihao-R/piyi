@@ -130,11 +130,33 @@ enum Prompt {
         return note + points.map { "· " + $0 }.joined(separator: "\n")
     }
 
-    /// Text for computing embeddings: title, description, tags, body excerpt. Image cards and text cards are compared on the same ruler (the image itself isn't part of the embedding)
+    /// Text for computing embeddings: title, description, tags, key points, body excerpt. Image cards and text cards are compared on the same ruler (the image itself isn't part of the embedding).
+    /// Key points are written from the whole text, so a long article can be found by what its second half says (benchmark round 6)
     static func vectorText(_ card: Card) -> String {
         let excerpt = String((card.text ?? card.fullBody.map(Article.plain) ?? "").prefix(600))
-        return [card.generatedTitle, card.title, card.caption, card.detail, card.tags.joined(separator: "、"), card.format, excerpt, card.source]
+        let points = card.summary.map { $0.split(separator: "\n").filter { $0.hasPrefix("· ") }.map { $0.dropFirst(2) }.joined(separator: " ") }
+        return [card.generatedTitle, card.title, card.caption, card.detail, card.tags.joined(separator: "、"), points, card.format, excerpt, card.source]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "。")
+    }
+
+    /// At most how many passages one card gets: about 80,000 characters, an hour-long video's transcript is about 40. Past that, a book's tail goes without
+    static let maxPassages = 200
+
+    /// Texts for passage embeddings: a long text past its opening 600 characters (which vectorText already carries), in stretches of about 400 cut at line ends,
+    /// each led by the card's title so a passage knows what it belongs to. Search scores a card by its best passage when that beats the card as a whole,
+    /// so what only the middle of a long article or video says can still be found without a cloud model (benchmark round 8). Empty for short content
+    static func passageTexts(_ card: Card) -> [String] {
+        let content = card.text ?? card.fullBody.map(Article.plain) ?? ""
+        guard content.count > 600 else { return [] }
+        var out: [String] = [], current = "", offset = 0
+        for line in content.split(separator: "\n") {
+            offset += line.count + 1
+            guard offset > 600 else { continue }
+            current += (current.isEmpty ? "" : "\n") + line
+            if current.count >= 400 { out.append(String(current.prefix(800))); current = "" }
+        }
+        if current.count >= 80 { out.append(current) }
+        return out.prefix(maxPassages).map { "\(card.displayTitle)。\($0)" }
     }
 
     static func label(_ kind: Kind) -> String {

@@ -1,0 +1,81 @@
+diff --git a/Sources/Intelligence/Search/Searcher.swift b/Sources/Intelligence/Search/Searcher.swift
+index a787d30..cf31876 100644
+--- a/Sources/Intelligence/Search/Searcher.swift
++++ b/Sources/Intelligence/Search/Searcher.swift
+@@ -56,7 +56,7 @@ public actor Searcher {
+         let brief = Self.brief(label: card.format ?? Prompt.label(card.kind), title: card.displayTitle, caption: card.caption,
+                                detail: card.detail, tags: card.tags, excerpt: content)
+         return SearchCard(id: card.id!, kind: card.kind, collectedAt: card.collectedAt, text: text, colors: colors, vector: vector,
+-                          boards: row.boards, brief: brief, cover: card.cover)
++                          boards: row.boards, brief: brief, cover: card.cover, points: card.summary.map(Self.points))
+     }
+ 
+     /// One line for the model: type, title, description, detailed description, tags; body text opening when there's no description
+@@ -70,6 +70,26 @@ public actor Searcher {
+         return brief
+     }
+ 
++    /// The passage of a long text that shares the most words with the search, for reranking: the line the card's brief and key points don't reach
++    /// (「欧亚隧道」, the tunnel joining Europe and Asia, is a heading deep inside the article on Istanbul). Words are weighted by length, single characters don't count;
++    /// at least two words' worth must match, and only text beyond the opening the brief already carries is looked at. nil when nothing matches well enough
++    static func passage(in text: String, for tokens: [String], limit: Int = 160) -> String? {
++        let words = Set(tokens.filter { $0.count >= 2 })
++        guard !words.isEmpty, text.count > 600 else { return nil }
++        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
++        let scores = lines.map { line in words.filter { line.contains($0) }.map(\.count).reduce(0, +) }
++        guard let best = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[best] >= 4 else { return nil }
++        // The line itself and what follows it, up to the limit: a heading alone says little
++        var out = ""
++        for line in lines[best...] where out.count < limit { out += (out.isEmpty ? "" : " ") + line }
++        return String(out.prefix(limit))
++    }
++
++    /// Key points as one line for reranking: the note line in front (「仅根据简介」) dropped, points joined, at most 300 characters
++    static func points(_ summary: String) -> String {
++        String(summary.split(separator: "\n").filter { $0.hasPrefix("· ") }.map { $0.dropFirst(2) }.joined(separator: " ").prefix(300))
++    }
++
+     // MARK: While typing
+ 
+     /// Cards with a literal hit: lit up in place while typing, without moving
+@@ -221,7 +241,7 @@ public actor Searcher {
+         return result
+     }
+ 
+-    /// The sentence and whether to see images: the question reranking asks the model depends only on these two, not on conditions like time and type
++    /// What to find and whether to see images: the question reranking asks the model depends only on these two, not on conditions like time and type
+     private struct Asked: Equatable {
+         var text: String
+         var visual: Bool
+@@ -233,7 +253,7 @@ public actor Searcher {
+     /// Judge card by card (options in relevance), returned together with earlier judgments for this sentence; ones not judged (timeout, error) are left out.
+     /// Ones in progress are waited on, ones never asked are asked again right away, both at the same time, without queuing
+     func judge(_ cards: [SearchCard], for q: Query) async -> [Int64: Int] {
+-        let asked = Asked(text: q.text, visual: q.visual)
++        let asked = Asked(text: q.semantic, visual: q.visual)
+         var tasks = judging.first { $0.asked == asked }?.tasks ?? [:]
+         let missing = cards.filter { tasks[$0.id] == nil }
+         if !missing.isEmpty {
+@@ -258,15 +278,19 @@ public actor Searcher {
+     static func ask(_ cards: [SearchCard], for q: Query, gateway: Gateway, files: FileStore) async -> [Int]? {
+         var pictures: [Data] = []
+         let items = cards.map { card in
+-            guard q.visual, pictures.count < Self.pictures, let cover = card.cover, let jpeg = Prompt.glance(cover, files: files) else { return card.brief }
++            // Long content brings its key points: a card about the Tour de France says doping only in its second half (benchmark round 3)
++            let brief = card.brief + (card.points.map { "；要点：\($0)" } ?? "") + (passage(in: card.text, for: q.tokens).map { "；相关段落：\($0)" } ?? "")
++            guard q.visual, pictures.count < Self.pictures, let cover = card.cover, let jpeg = Prompt.glance(cover, files: files) else { return brief }
+             pictures.append(jpeg)
+-            return card.brief + "（附图 \(pictures.count)）"
++            return brief + "（附图 \(pictures.count)）"
+         }
+         let question = Question("这张卡片和这次搜索有多相关？" + (pictures.isEmpty ? "" : "有附图的请看图判断。"), .grade(relevance))
++        // Ask about what's left to find, not the whole sentence: time and type are already filtered, and the card's line doesn't say when it was collected,
++        // so asked about 「最近收的咖啡」 (coffee collected recently) the model judged every coffee card unrelated and nothing was left (benchmark round 1)
+         let attached = pictures
+         // Seeing images is much slower (4–11 seconds measured): give it a longer time limit. Jev can't see images; with images attached the gateway hands it to a generation model that can
+         return await within(q.visual ? visualTimeout : rerankTimeout) {
+-            try await gateway.judge(each: items, question, about: [("搜索", q.text)], images: attached).map(\.choice)
++            try await gateway.judge(each: items, question, about: [("搜索", q.semantic)], images: attached).map(\.choice)
+         }
+     }
+ 

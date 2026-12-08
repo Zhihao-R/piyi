@@ -61,16 +61,34 @@ import Foundation
 
     /// 5.1 The model says there's a time limit but the rules can't tell how many days: no time condition, the time words stay and are searched by meaning
     @Test func unknownTimeWordAddsNoCondition() {
-        for text in ["去年收的海报", "三月的展览"] {
-            let q = QueryRules.parse(text, judged: Self.judged(.find, timed: true))
-            #expect(q.days == nil, "\(text)")
-        }
-        #expect(QueryRules.parse("去年收的海报", judged: Self.judged(.find, timed: true)).semantic.contains("去年"))
+        let q = QueryRules.parse("双十一那会儿收的海报", judged: Self.judged(.find, timed: true))
+        #expect(q.days == nil && q.period == nil && q.semantic.contains("双十一"))
         // What can be recognized works as before; time chosen with the filter button also works as before
         #expect(QueryRules.parse("上周的海报", judged: Self.judged(.find, timed: true)).days == 14)
         var filters = Filters()
         filters.days = 7
         #expect(QueryRules.parse("去年收的海报", filters: filters, judged: Self.judged(.find, timed: true)).days == 7)
+    }
+
+    /// 5.1b Calendar stretches: year, month, month of a year; a month later than now means last year's
+    @Test func calendarPeriods() throws {
+        let cal = Calendar.current
+        let now = try #require(cal.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 12)))
+        func period(_ text: String) -> (Date, Date)? {
+            QueryRules.parse(text, judged: Self.judged(.find, timed: true), now: now).period.map { ($0.start, $0.end) }
+        }
+        func day(_ y: Int, _ m: Int, _ d: Int = 1) -> Date { cal.date(from: DateComponents(year: y, month: m, day: d))! }
+        #expect(period("去年收的海报")! == (day(2025, 1), day(2026, 1)))
+        #expect(period("三月份收藏的茶")! == (day(2026, 3), day(2026, 4)))
+        #expect(period("十二月存的")!.0 == day(2026, 12))
+        #expect(period("2024年的照片")! == (day(2024, 1), day(2025, 1)))
+        #expect(period("去年十一月的海报")! == (day(2025, 11), day(2025, 12)))
+        // Not a month: 「岁月」, 「月亮」
+        #expect(period("岁月静好") == nil && period("月亮的照片") == nil)
+        let poster = QueryRules.parse("去年收的海报", judged: Self.judged(.find, timed: true), now: now)
+        #expect(!poster.semantic.contains("去年") && poster.semantic.contains("海报"))
+        // The model says it's not a time condition (「三月的樱花」 as a topic): left alone
+        #expect(QueryRules.parse("三月的樱花", judged: Self.judged(.find, timed: false), now: now).period == nil)
     }
 
     /// 5.2 The model judges it as finding cards or asking a question: use the original sentence, the command words are what to find
@@ -150,6 +168,45 @@ import Foundation
         for _ in 0..<50 where try await store.card(id)?.understandError == nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(try await store.card(id)?.understandError != nil)
         #expect(try await store.vectorBases()[id] != nil)
+    }
+
+    /// Long content gets a vector per passage past its opening, stored with the card's vector and read back by search; short content gets none and keeps the vector basis it always had
+    @Test func longTextGetsPassageVectors() async throws {
+        let store = try temporaryStore()
+        let body = (1...25).map { "第\($0)段：" + String(repeating: "长文里的内容", count: 7) }.joined(separator: "\n")
+        let long = try await collectPage(store, url: "https://example.com/long", body: body)
+        let short = try await collectPage(store, url: "https://example.com/short")
+        await Understander(store: store, gateway: Gateway(embedder: FakeLocalEmbedder(), generators: [FakeCloud()])) {}.run()
+
+        let longCard = try #require(try await store.card(long))
+        let expected = Prompt.passageTexts(longCard)
+        #expect(expected.count == 2)
+        #expect(expected.allSatisfy { $0.hasPrefix(longCard.displayTitle + "。") })
+        let cards = Dictionary(uniqueKeysWithValues: try await store.searchRows().map { ($0.card.id!, Searcher.searchCard($0, model: "fake-embedding")) })
+        #expect(cards[long]?.passages.count == 2)
+        #expect(cards[long]?.passages.allSatisfy { $0.count == 3 } == true)
+        #expect(cards[short]?.passages.isEmpty == true)
+        let shortCard = try #require(try await store.card(short))
+        #expect(try await store.vectorBases()[short]?.basis == Understander.basis(Prompt.vectorText(shortCard)))
+    }
+
+    /// A card scores by its best passage, less a handicap, when that beats the card as a whole
+    @Test func bestPassageLiftsCard() {
+        func card(_ id: Int64, _ vector: [Float], passages: [[Float]] = []) -> SearchCard {
+            var c = SearchCard(id: id, kind: .web, collectedAt: .now, text: "", colors: nil, vector: vector)
+            c.passages = passages
+            return c
+        }
+        // Card 2 is a little closer as a whole than the rest; card 1 isn't close as a whole, but one of its passages is right on
+        var cards = [card(1, [0, 1], passages: [[0, 1], [1, 0]]), card(2, [0.45, 0.9])]
+        cards += (3..<20).map { card($0, [Float($0 % 5) / 10, 1], passages: [[0, 1]]) }
+        var q = Query(text: "某个只在后半段讲的东西")
+        q.semantic = q.text
+        let scored = Ranking.scored(cards, q, semantic: [1, 0])
+        #expect(scored.first?.id == 1)
+        // Without the passage, the card that's a bit closer as a whole wins
+        cards[0].passages = []
+        #expect(Ranking.scored(cards, q, semantic: [1, 0]).first?.id == 2)
     }
 }
 

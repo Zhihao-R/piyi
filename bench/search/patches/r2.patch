@@ -1,0 +1,24 @@
+diff --git a/Sources/Intelligence/Search/Query.swift b/Sources/Intelligence/Search/Query.swift
+index af23883..46fe08f 100644
+--- a/Sources/Intelligence/Search/Query.swift
++++ b/Sources/Intelligence/Search/Query.swift
+@@ -110,8 +110,6 @@ public enum QueryRules {
+             q.kinds.formUnion(kinds)
+             text = text.removingWord(word)
+         }
+-        if let kind = judged?.kind, q.kinds.isEmpty { q.kinds = [kind] }
+-        q.kinds.formUnion(filters.kinds)
+ 
+         for f in fillers { text = text.replacingOccurrences(of: f, with: " ") }
+ 
+@@ -127,6 +125,10 @@ public enum QueryRules {
+         if let color = judged?.color, !q.colors.contains(color) { q.colors.append(color) }
+         if let c = filters.color, !q.colors.contains(c) { q.colors.append(c) }
+         q.visual = judged?.visual ?? false
++        // A type the model names with no type word in the sentence is usually the topic, not the kind of card: 「电影」 (films) meant web pages about films,
++        // filtered down to videos it found none (benchmark round 2). Only images are kept: a search that must look at the picture, or names its main color, can only mean images
++        if let kind = judged?.kind, q.kinds.isEmpty, kind == .image, q.visual || !q.colors.isEmpty { q.kinds = [kind] }
++        q.kinds.formUnion(filters.kinds)
+ 
+         // When only color words and connectives are left (「和」 in 「视频和文档」, videos and documents), skip semantics and filter by color and type only
+         let semantic = tokenize(leftover).isEmpty ? "" : tidy(text)

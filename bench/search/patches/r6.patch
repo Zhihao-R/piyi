@@ -1,0 +1,19 @@
+diff --git a/Sources/Intelligence/Understanding/Prompt.swift b/Sources/Intelligence/Understanding/Prompt.swift
+index b888b6a..fca57b2 100644
+--- a/Sources/Intelligence/Understanding/Prompt.swift
++++ b/Sources/Intelligence/Understanding/Prompt.swift
+@@ -130,10 +130,12 @@ enum Prompt {
+         return note + points.map { "· " + $0 }.joined(separator: "\n")
+     }
+ 
+-    /// Text for computing embeddings: title, description, tags, body excerpt. Image cards and text cards are compared on the same ruler (the image itself isn't part of the embedding)
++    /// Text for computing embeddings: title, description, tags, key points, body excerpt. Image cards and text cards are compared on the same ruler (the image itself isn't part of the embedding).
++    /// Key points are written from the whole text, so a long article can be found by what its second half says (benchmark round 6)
+     static func vectorText(_ card: Card) -> String {
+         let excerpt = String((card.text ?? card.fullBody.map(Article.plain) ?? "").prefix(600))
+-        return [card.generatedTitle, card.title, card.caption, card.detail, card.tags.joined(separator: "、"), card.format, excerpt, card.source]
++        let points = card.summary.map { $0.split(separator: "\n").filter { $0.hasPrefix("· ") }.map { $0.dropFirst(2) }.joined(separator: " ") }
++        return [card.generatedTitle, card.title, card.caption, card.detail, card.tags.joined(separator: "、"), points, card.format, excerpt, card.source]
+             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "。")
+     }
+ 

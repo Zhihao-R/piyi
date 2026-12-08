@@ -52,12 +52,19 @@ public actor Searcher {
         let text = [card.displayTitle, card.title, card.caption, card.detail, card.tags.joined(separator: " "), card.format, content, card.source]
             .compactMap { $0 }.joined(separator: " ").lowercased()
         let colors = card.colors.flatMap(ColorProfile.init(json:))?.share
-        let vector = row.model == model ? row.vector.map { $0.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } } : nil
+        let vector = row.model == model ? row.vector.map(Self.floats) : nil
         let brief = Self.brief(label: card.format ?? Prompt.label(card.kind), title: card.displayTitle, caption: card.caption,
                                detail: card.detail, tags: card.tags, excerpt: content)
-        return SearchCard(id: card.id!, kind: card.kind, collectedAt: card.collectedAt, text: text, colors: colors, vector: vector,
-                          boards: row.boards, brief: brief, cover: card.cover)
+        var found = SearchCard(id: card.id!, kind: card.kind, collectedAt: card.collectedAt, text: text, colors: colors, vector: vector,
+                               boards: row.boards, brief: brief, cover: card.cover, points: card.summary.map(Self.points))
+        // Passage vectors are stored end to end, each as long as the card's own
+        if let vector, !vector.isEmpty, let passages = row.passages.map(Self.floats) {
+            found.passages = stride(from: 0, to: passages.count - vector.count + 1, by: vector.count).map { Array(passages[$0..<$0 + vector.count]) }
+        }
+        return found
     }
+
+    static func floats(_ data: Data) -> [Float] { data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } }
 
     /// One line for the model: type, title, description, detailed description, tags; body text opening when there's no description
     static func brief(label: String, title: String, caption: String?, detail: String?, tags: [String], excerpt: String) -> String {
@@ -68,6 +75,26 @@ public actor Searcher {
         if !tags.isEmpty { brief += "；标签：\(tags.prefix(6).joined(separator: "、"))" }
         if caption == nil, !excerpt.isEmpty { brief += "；\(excerpt.prefix(120))" }
         return brief
+    }
+
+    /// The passage of a long text that shares the most words with the search, for reranking: the line the card's brief and key points don't reach
+    /// (「欧亚隧道」, the tunnel joining Europe and Asia, is a heading deep inside the article on Istanbul). Words are weighted by length, single characters don't count;
+    /// at least two words' worth must match, and only text beyond the opening the brief already carries is looked at. nil when nothing matches well enough
+    static func passage(in text: String, for tokens: [String], limit: Int = 160) -> String? {
+        let words = Set(tokens.filter { $0.count >= 2 })
+        guard !words.isEmpty, text.count > 600 else { return nil }
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let scores = lines.map { line in words.filter { line.contains($0) }.map(\.count).reduce(0, +) }
+        guard let best = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[best] >= 4 else { return nil }
+        // The line itself and what follows it, up to the limit: a heading alone says little
+        var out = ""
+        for line in lines[best...] where out.count < limit { out += (out.isEmpty ? "" : " ") + line }
+        return String(out.prefix(limit))
+    }
+
+    /// Key points as one line for reranking: the note line in front (「仅根据简介」) dropped, points joined, at most 300 characters
+    static func points(_ summary: String) -> String {
+        String(summary.split(separator: "\n").filter { $0.hasPrefix("· ") }.map { $0.dropFirst(2) }.joined(separator: " ").prefix(300))
     }
 
     // MARK: While typing
@@ -199,10 +226,11 @@ public actor Searcher {
     /// Reranking: judge how relevant each candidate is to the sentence, keep "relevant" and above, ordered by relevance and then by rough-search rank.
     /// Cards judged earlier for this sentence (judged first by the rules' conditions while it was being understood) are included if they meet the current conditions, so none are missed when the model rewrites what to find.
     /// Cards not judged: those above the threshold are inserted back by their rough-search rank
-    func rerank(_ found: (shown: [Int64], ranked: [Int64]), for q: Query) async -> [Int64] {
+    /// least: the lowest relevance kept, 「相关」 for finding cards
+    func rerank(_ found: (shown: [Int64], ranked: [Int64]), for q: Query, least: Int = 2) async -> [Int64] {
         let order = Dictionary(uniqueKeysWithValues: found.ranked.enumerated().map { ($1, $0) })
         let choices = await judge(await judgeable(found), for: q)
-        let kept = choices.filter { $1 >= 2 && order[$0] != nil }
+        let kept = choices.filter { $1 >= least && order[$0] != nil }
             .sorted { $0.value != $1.value ? $0.value > $1.value : order[$0.key]! < order[$1.key]! }
             .map(\.key)
         return Self.restoring(found.shown, into: kept) { choices[$0] != nil }
@@ -221,7 +249,7 @@ public actor Searcher {
         return result
     }
 
-    /// The sentence and whether to see images: the question reranking asks the model depends only on these two, not on conditions like time and type
+    /// What to find and whether to see images: the question reranking asks the model depends only on these two, not on conditions like time and type
     private struct Asked: Equatable {
         var text: String
         var visual: Bool
@@ -233,7 +261,7 @@ public actor Searcher {
     /// Judge card by card (options in relevance), returned together with earlier judgments for this sentence; ones not judged (timeout, error) are left out.
     /// Ones in progress are waited on, ones never asked are asked again right away, both at the same time, without queuing
     func judge(_ cards: [SearchCard], for q: Query) async -> [Int64: Int] {
-        let asked = Asked(text: q.text, visual: q.visual)
+        let asked = Asked(text: q.semantic, visual: q.visual)
         var tasks = judging.first { $0.asked == asked }?.tasks ?? [:]
         let missing = cards.filter { tasks[$0.id] == nil }
         if !missing.isEmpty {
@@ -258,15 +286,19 @@ public actor Searcher {
     static func ask(_ cards: [SearchCard], for q: Query, gateway: Gateway, files: FileStore) async -> [Int]? {
         var pictures: [Data] = []
         let items = cards.map { card in
-            guard q.visual, pictures.count < Self.pictures, let cover = card.cover, let jpeg = Prompt.glance(cover, files: files) else { return card.brief }
+            // Long content brings its key points: a card about the Tour de France says doping only in its second half (benchmark round 3)
+            let brief = card.brief + (card.points.map { "；要点：\($0)" } ?? "") + (passage(in: card.text, for: q.tokens).map { "；相关段落：\($0)" } ?? "")
+            guard q.visual, pictures.count < Self.pictures, let cover = card.cover, let jpeg = Prompt.glance(cover, files: files) else { return brief }
             pictures.append(jpeg)
-            return card.brief + "（附图 \(pictures.count)）"
+            return brief + "（附图 \(pictures.count)）"
         }
         let question = Question("这张卡片和这次搜索有多相关？" + (pictures.isEmpty ? "" : "有附图的请看图判断。"), .grade(relevance))
+        // Ask about what's left to find, not the whole sentence: time and type are already filtered, and the card's line doesn't say when it was collected,
+        // so asked about 「最近收的咖啡」 (coffee collected recently) the model judged every coffee card unrelated and nothing was left (benchmark round 1)
         let attached = pictures
         // Seeing images is much slower (4–11 seconds measured): give it a longer time limit. Jev can't see images; with images attached the gateway hands it to a generation model that can
         return await within(q.visual ? visualTimeout : rerankTimeout) {
-            try await gateway.judge(each: items, question, about: [("搜索", q.text)], images: attached).map(\.choice)
+            try await gateway.judge(each: items, question, about: [("搜索", q.semantic)], images: attached).map(\.choice)
         }
     }
 
@@ -324,15 +356,26 @@ public actor Searcher {
         return Reading(text: reply?.text, cards: [card.id])
     }
 
-    /// Question: find related cards, have the model answer based on them, and say which ones it relied on
-    public func ask(_ q: Query, online: Bool) async -> Reading {
+    /// The cards a question is answered from: rough search, then the same reranking as finding cards when the judge model is usable, keeping only relevant ones.
+    /// Before, the rough search's top 16 went to the model as they were; a question about something never collected still came with 16 unrelated cards,
+    /// and those gathered in front of you (benchmark round 9). judged: reranking ran, so an empty list means nothing relevant was collected
+    func sources(_ q: Query, online: Bool) async -> (shown: [Int64], sources: [SearchCard], judged: Bool) {
         var search = q
         search.lookFor(q.semantic.isEmpty ? q.text : q.semantic)
-        let (shown, ranked) = await coarse(search)
-        guard await canGenerate(online: online) else { return Reading(text: nil, cards: shown) }
+        let found = await coarse(search)
         let byID = Dictionary(uniqueKeysWithValues: await snapshot().map { ($0.id, $0) })
-        let sources = Array(Self.candidates(shown, ranked, limit: 12).compactMap { byID[$0] }.prefix(16))
-        guard !sources.isEmpty else { return Reading(text: nil, cards: shown) }
+        let judged = await refines(search, online: online)
+        // Questions keep 「沾点边」 (touches on it) too: a fact from deep in a long text often can't be seen in a card's line, and the answering model reads and decides
+        let ids = judged ? await rerank(found, for: search, least: 1) : Self.candidates(found.shown, found.ranked, limit: 12)
+        return (found.shown, Array(ids.compactMap { byID[$0] }.prefix(16)), judged)
+    }
+
+    /// Question: find related cards, have the model answer based on them, and say which ones it relied on
+    public func ask(_ q: Query, online: Bool) async -> Reading {
+        let (shown, sources, judged) = await self.sources(q, online: online)
+        guard await canGenerate(online: online) else { return Reading(text: nil, cards: judged ? sources.map(\.id) : shown) }
+        // Nothing relevant: the model is still asked, with no cards, and says in the user's language that nothing related was collected
+        guard !sources.isEmpty || judged else { return Reading(text: nil, cards: shown) }
         let prompt = """
         用户问：「\(q.text)」
         下面是从他的收藏里找到的卡片。只根据这些卡片回答；卡片里没有的就直说没收过相关的。
@@ -340,17 +383,19 @@ public actor Searcher {
         \(Writing.Part.answer.style)
         另外：用和用户这句话相同的语言写，看不出来时用\(Writing.language)；换了语言篇幅照样。
 
-        \(sources.enumerated().map { "\($0.offset + 1). \($0.element.brief)" }.joined(separator: "\n"))
+        \(sources.isEmpty ? "（没有找到相关的卡片）" : sources.enumerated().map { "\($0.offset + 1). \($0.element.brief)" }.joined(separator: "\n"))
 
         只输出 JSON：{"text":"回答","cards":[回答依据的卡片编号]}
         """
         struct Reply: Decodable { var text: String; var cards: [Int]? }
         let gateway = gateway
+        // Not cited, or no answer: gather what the question was answered from (after reranking), not the whole rough search
+        let fallback = judged ? sources.map(\.id) : shown
         guard let reply = await within(Self.readingTimeout, { try await gateway.generate(prompt, as: Reply.self) }) else {
-            return Reading(text: nil, cards: shown)
+            return Reading(text: nil, cards: fallback)
         }
         let cited = (reply.cards ?? []).compactMap { sources.indices.contains($0 - 1) ? sources[$0 - 1].id : nil }
-        return Reading(text: reply.text, cards: cited.isEmpty ? shown : cited)
+        return Reading(text: reply.text, cards: cited.isEmpty ? fallback : cited)
     }
 }
 

@@ -8,6 +8,12 @@ public struct SearchRow: Sendable {
     public var vector: Data?
     public var model: String?
     public var boards: Set<Int64>
+    /// Passage vectors of a long text, end to end, each as long as vector
+    public var passages: Data?
+
+    public init(card: Card, vector: Data?, model: String?, boards: Set<Int64>, passages: Data? = nil) {
+        (self.card, self.vector, self.model, self.boards, self.passages) = (card, vector, model, boards, passages)
+    }
 }
 
 /// How a card is placed on another board: gathering keeps its crop and proportions from it and shows where it came from
@@ -21,13 +27,16 @@ extension Store {
     public func searchRows() async throws -> [SearchRow] {
         try await db.read { db in
             let cards = try Card.fetchAll(db, sql: "SELECT * FROM liveCard WHERE extraction = ?", arguments: [Extraction.complete])
-            var vectors: [Int64: (Data, String)] = [:]
-            for row in try Row.fetchAll(db, sql: "SELECT cardID, data, model FROM vector") { vectors[row[0]] = (row[1], row[2]) }
+            var vectors: [Int64: (data: Data, model: String, passages: Data?)] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT cardID, data, model, passages FROM vector") { vectors[row[0]] = (row[1], row[2], row[3]) }
             var boards: [Int64: Set<Int64>] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT cardID, boardID FROM placement WHERE cardID IS NOT NULL") {
                 boards[row[0], default: []].insert(row[1])
             }
-            return cards.map { SearchRow(card: $0, vector: vectors[$0.id!]?.0, model: vectors[$0.id!]?.1, boards: boards[$0.id!] ?? []) }
+            return cards.map { card in
+                let v = vectors[card.id!]
+                return SearchRow(card: card, vector: v?.data, model: v?.model, boards: boards[card.id!] ?? [], passages: v?.passages)
+            }
         }
     }
 
