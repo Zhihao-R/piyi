@@ -202,7 +202,7 @@ func collectPage(_ store: Store, url: String, body: String = "一段正文") asy
         }
         let cloud = FakeCloud()
         let gateway = Gateway(embedder: nil, generators: [cloud], judges: [Broken()])
-        await #expect(throws: MalformedReply.self) { try await gateway.judge([], [Question("判断它属于哪一种", .yesNo)], fallback: false) }
+        await #expect(throws: MalformedReply.self) { try await gateway.judge([], [Question("判断它属于哪一种", .yesNo)], from: .dedicated) }
         #expect(cloud.calls.withLock { $0 }.isEmpty)
     }
 

@@ -155,15 +155,34 @@ struct OriginPlacer: Placer {
         #expect(question.contains("卡2") && question.contains("卡3") && question.contains("卡4") && !question.contains("卡5") && !question.contains("卡7"))
     }
 
-    // MARK: Jev only
+    // MARK: Jev or a general model
 
-    /// When the dedicated judgment provider errors, the gateway falls back to the generation model; sorting doesn't accept that answer and treats it as a failure
+    /// While Jev is usable its error isn't passed on to the generation model: the card waits for next time, since the two aren't asked the same way
     @Test func generatedAnswerCountsAsFailure() async throws {
         let judge = FakeJudge(fails: true), cloud = FakeCloud()
         let snapshot = Self.snapshot([Self.card(1, [1, 0]), Self.card(2, [1, 0], in: [10])], [Self.board(10, "甲")])
         let sorter = try Self.sorter(try Self.gateway(judge, generators: [cloud]))
         #expect(await sorter.score(1, in: snapshot) == nil)
         #expect(cloud.calls.withLock { $0 }.isEmpty)
+    }
+
+    /// Without Jev the general model is asked with three options and the stricter wording, one request per board; only "belongs" is placed
+    @Test func generalModelPlacesOnlyWhatBelongs() async throws {
+        final class ThreeWay: Generation, Sendable {
+            let name = "假通用", isReady = true
+            let calls = Mutex<[String]>([])
+            func generate(_ prompt: String, images: [Data], careful: Bool) async throws -> String {
+                calls.withLock { $0.append(prompt) }
+                return prompt.contains("「甲」") ? #"{"choice": 1, "confidence": 0.6}"# : #"{"choice": 3, "confidence": 0.99}"#
+            }
+        }
+        let cloud = ThreeWay()
+        let snapshot = Self.snapshot([Self.card(1, [1, 0]), Self.card(2, [1, 0], in: [10]), Self.card(3, [1, 0], in: [11])], [Self.board(10, "甲"), Self.board(11, "乙")])
+        let sorter = Sorter(store: try temporaryStore(), gateway: Gateway(embedder: FakeRuleEmbedder(vectors: [:]), generators: [cloud]), placer: OriginPlacer()) { _ in }
+        let scored = try #require(await sorter.score(1, in: snapshot))
+        #expect(Sorter.pick(scored, line: Sorter.defaultLine, inner: [:]).map(\.board) == [10])
+        let prompts = cloud.calls.withLock { $0 }
+        #expect(prompts.count == 2 && prompts.allSatisfy { $0.contains(Sorter.strictness) && $0.contains("1. 属于\n2. 不属于\n3. 拿不准") })
     }
 
     @Test func noVectorYetMeansNotNow() async throws {

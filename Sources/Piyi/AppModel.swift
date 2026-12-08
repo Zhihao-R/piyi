@@ -440,7 +440,7 @@ final class AppModel {
     func resortUnplaced() {
         perform { [self] in
             guard let count = try await store?.resortUnplaced() else { return }
-            notify(count == 0 ? String(localized: "这里没有卡") : sortingUnavailable ?? (cloudReady ? String(localized: "交给分拣：\(count) 张") : String(localized: "完成云端模型设置后开始分拣")))
+            notify(count == 0 ? String(localized: "这里没有卡") : cloudReady ? String(localized: "交给分拣：\(count) 张") : String(localized: "完成云端模型设置后开始分拣"))
             sorter?.kick()
         }
     }
@@ -636,12 +636,6 @@ final class AppModel {
         }
     }
 
-    /// Why automatic sorting can't be used; nil means it can. The threshold for putting cards into a board is set by Jev's reported probabilities; other models' confidence can't be compared against the same threshold,
-    /// and only OpenRouter relays Jev
-    var sortingUnavailable: String? {
-        if cloudSetup.vendor != .openRouter { return String(localized: "自动分拣需使用 OpenRouter") }
-        return cloudSetup.usesJev ? nil : String(localized: "自动分拣需使用默认的判断模型 Jev，清空判断模型即可恢复")
-    }
     var keyRejected: Bool { keyStates.values.contains(.rejected) }
 
     func setKey(_ key: String, for provider: any Keyed) {

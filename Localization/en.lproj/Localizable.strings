@@ -371,8 +371,6 @@
 "白色" = "White";
 "灰色" = "Gray";
 "完成云端模型设置后开始分拣" = "Sorting starts once the cloud model is set up";
-"自动分拣需使用 OpenRouter" = "Auto-sort requires OpenRouter";
-"自动分拣需使用默认的判断模型 Jev，清空判断模型即可恢复" = "Auto-sort requires the default judgment model, Jev. Clear the judgment model to restore it";
 "暂停" = "Pause";
 "继续播" = "Resume";
 "打开这张卡" = "Open Card";
@@ -398,7 +396,6 @@
 "讨论时深入思考" = "Think deeply in discussions";
 "云端模型" = "Cloud Model";
 
-"%@。" = " %@.";
 "用于搜索，离线可用。" = "Powers search and works offline.";
 "在网页上右键「收进片羽」。其他 App 中，复制后按 ⌃⌥C，或右键「服务」›「收进片羽」。" = "Right-click a web page and choose “Collect to Piyi”. In other apps, copy and press ⌃⌥C, or right-click Services › “Collect to Piyi”.";
 "在 iPhone 上分享到「Collect To Piyi」。" = "Share to “Collect To Piyi” on your iPhone.";

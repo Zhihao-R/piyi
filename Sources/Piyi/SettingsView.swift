@@ -49,9 +49,7 @@ struct SettingsView: View {
             } header: {
                 Text("云端模型")
             } footer: {
-                Text(String(localized: "用于生成标题、描述、标签和要点，并支持搜索与讨论。密钥仅保存在本机。")
-                     + (model.sortingUnavailable.map { String(localized: "\($0)。") } ?? ""))
-                    .foregroundStyle(.secondary)
+                Text("用于生成标题、描述、标签和要点，并支持搜索与讨论。密钥仅保存在本机。").foregroundStyle(.secondary)
             }
             Section {
                 LocalModelRow(model: model)

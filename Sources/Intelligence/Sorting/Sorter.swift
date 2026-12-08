@@ -8,7 +8,8 @@ public protocol Placer: Sendable {
 }
 
 /// Sorting: after a card's understanding is done, decide which other boards it should go on.
-/// First pick up to 8 candidate boards locally with embeddings, then ask Jev about every candidate in one request "does it belong here"; only those whose probability reaches the placement line are placed.
+/// First pick up to 8 candidate boards locally with embeddings, then ask the judge model about every candidate "does it belong here".
+/// With Jev, only those whose probability reaches the placement line are placed; a general model answers belongs, doesn't, or unsure, and only "belongs" is placed.
 /// Where on the board is computed by Placer; the writing happens here.
 /// The queue copies the understanding queue: each time it's woken, pick out the cards ready for sorting and do them; what's unfinished at quit is picked up next time
 public actor Sorter {
@@ -31,8 +32,8 @@ public actor Sorter {
     static let byCards = 5, byRule = 3
     /// Compare with the few most similar cards on the board; these are also attached when asking Jev
     static let nearest = 3
-    /// When one request hangs the whole sorting queue stops, so it has a time limit
-    static let timeout = 10.0
+    /// When one request hangs the whole sorting queue stops, so it has a time limit. General models take one request per board, and some can't turn thinking off
+    static let timeout = 10.0, generalTimeout = 30.0
 
     public init(store: Store, gateway: Gateway, placer: any Placer, line: Double = Sorter.defaultLine, placed: @escaping @Sendable ([Placement]) -> Void) {
         self.store = store
@@ -69,9 +70,9 @@ public actor Sorter {
     }
 
     /// Sortable cards go newest collected first, judged and written one by one. The snapshot is read once per round, and placed cards are noted in it as we go.
-    /// If it can't be judged (Jev unavailable, error, timeout) or writing fails, the card stays unsorted and this round stops until woken next time
+    /// If it can't be judged (no judge model usable, error, timeout) or writing fails, the card stays unsorted and this round stops until woken next time
     private func pass() async {
-        guard gateway.canSort, let model = gateway.embeddingModel,
+        guard gateway.canJudge, let model = gateway.embeddingModel,
               let cards = try? await store.unsortedCards(), let vectors = try? await store.vectorBases() else { return }
         let ready = cards.filter { Understander.isUnderstood($0, vector: vectors[$0.id!], model: model) }.sorted { $0.collectedAt > $1.collectedAt }
         guard !ready.isEmpty, let rows = try? await store.searchRows(), let boards = try? await store.boards(),
@@ -129,7 +130,7 @@ public actor Sorter {
 
     // MARK: Judging
 
-    /// Pick candidates, ask Jev, and give each candidate board's probability; empty when there are no candidates. nil means it can't be judged
+    /// Pick candidates, ask the judge model, and give each candidate board's probability; empty when there are no candidates. nil means it can't be judged
     func score(_ id: Int64, in s: Snapshot) async -> [Scored]? {
         guard let card = s.cards[id], let vector = card.vector else { return nil }
         // Participating boards: auto-sorting on, the card not on it or its inner boards, with at least one card or a rule
@@ -146,10 +147,16 @@ public actor Sorter {
         let candidates = Self.candidates(vector, among: pools).map { ($0, Array(s.nearest($0, to: vector).prefix(Self.nearest).map(\.card))) }
         guard !candidates.isEmpty else { return [] }
 
-        let questions = candidates.map { Self.question(s.boards[$0]!, examples: $1) }
+        // Jev while it's usable (a failure then leaves the card for next time, not for a general model); otherwise the general model with its own wording
+        let general = !gateway.judgesByProbability
+        let questions = candidates.map { Self.question(s.boards[$0]!, examples: $1, general: general) }
         let (facts, gateway): (Facts, Gateway) = ([("新卡片", card.brief)], gateway)
-        guard let verdicts = await within(Self.timeout, { try await gateway.judge(facts, questions, fallback: false) }) else { return nil }
-        return zip(candidates, verdicts).map { Scored(board: $0.0, near: $0.1.first?.id, probability: Self.probability($1)) }
+        guard let verdicts = await within(general ? Self.generalTimeout : Self.timeout, {
+            try await gateway.judge(facts, questions, from: general ? .general : .dedicated)
+        }) else { return nil }
+        return zip(candidates, verdicts).map {
+            Scored(board: $0.0, near: $0.1.first?.id, probability: general ? ($1.choice == 0 ? 1 : 0) : Self.probability($1))
+        }
     }
 
     private func ruleVector(_ rule: String, model: String) async -> [Float]? {
@@ -194,10 +201,15 @@ public actor Sorter {
 
     /// One question per candidate board: board name, rules, and the few cards on the board most like the new card.
     /// Asking "does it belong to this board's topic" suits the judge model better than "should it go in": on a real library, with no more wrong placements, the share of belonging cards placed rose from 36% to 47%
-    static func question(_ board: Board, examples: [SearchCard]) -> Question {
+    /// A general model reports no usable probability, so it gets three options and a stricter wording, and only "belongs" counts: on the test set in bench/sorting
+    /// the stricter wording halved deepseek's wrong placements without placing fewer of the cards that belong
+    static func question(_ board: Board, examples: [SearchCard], general: Bool = false) -> Question {
         var text = "用户的画板「\(board.name)」收同一类主题的卡片。这张新卡片属于这个画板的主题吗？"
         if let rule = board.rule { text += "\n这个画板收：\(rule)" }
         if !examples.isEmpty { text += "\n画板里和它最像的几张卡：\n" + examples.map { "- " + $0.brief }.joined(separator: "\n") }
-        return Question(text, .yesNo)
+        guard general else { return Question(text, .yesNo) }
+        return Question(text + "\n" + strictness, .choice([("belongs", "属于"), ("not", "不属于"), ("unsure", "拿不准")]))
     }
+
+    static let strictness = "判断标准：新卡片讲的东西本身必须是这个画板收的那一类，和画板里已有的卡是同一类东西（比如都是电影、都是作曲家）；只是相关、沾边、同属一个大领域都不算。画板写了收什么、不收什么的，以那句话为准。没有十足把握就不要选「属于」。"
 }

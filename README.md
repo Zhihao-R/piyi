@@ -23,7 +23,7 @@ Piyi extracts the content of what it collects. Web pages yield their main text, 
 
 Cards can be moved, resized, rotated, and cropped (⌘K), so size and spacing can express how a group of items relate. A card can appear on several boards (⌘C, ⌘V).
 
-A board can have a sorting rule: right-click it in the sidebar, choose Sorting Settings…, and write a one-line description such as “references for color and type”. New cards that match are placed on that board automatically. Auto-sort currently requires OpenRouter with its default judging model, plus the local model.
+A board can have a sorting rule: right-click it in the sidebar, choose Sorting Settings…, and write a one-line description such as “references for color and type”. New cards that match are placed on that board automatically. Auto-sort requires a cloud model and the local model.
 
 ## Search
 

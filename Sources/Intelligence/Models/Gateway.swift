@@ -251,10 +251,19 @@ public final class Gateway: Sendable {
         return try Self.decode(T.self, from: text)
     }
 
-    /// Several questions asked in one go (one sentence in the search box: intent and several conditions).
-    /// When fallback is false only dedicated judging providers are asked, never falling back to the generation model: the caller set its threshold on their probability scale (sorting), and confidence reported by a generation model can't be compared against the same line
-    public func judge(_ facts: Facts, _ questions: [Question], images: [Data] = [], fallback: Bool = true) async throws -> [Verdict] {
-        try await judging(images: images, fallback: fallback) { judge in
+    /// Which judging providers may answer
+    public enum Judges: Sendable {
+        /// Dedicated ones first, then generation standing in
+        case any
+        /// Only dedicated ones, never falling back to the generation model: the caller set its threshold on their probability scale (sorting), and confidence reported by a generation model can't be compared against the same line
+        case dedicated
+        /// Only generation standing in: the caller worded the question for a general model
+        case general
+    }
+
+    /// Several questions asked in one go (one sentence in the search box: intent and several conditions)
+    public func judge(_ facts: Facts, _ questions: [Question], images: [Data] = [], from pool: Judges = .any) async throws -> [Verdict] {
+        try await judging(images: images, from: pool) { judge in
             let verdicts = try await judge.judge(facts, questions, images: images)
             guard verdicts.count == questions.count else { throw MalformedReply() }
             return verdicts
@@ -284,8 +293,12 @@ public final class Gateway: Sendable {
     static let recheckTimeout = 20.0
 
     /// Ask usable judging providers in order (only those that can see images when there are images), moving to the next if one errors: when Jev errors, fall back to the generation model, not straight to keyword rules
-    private func judging<T>(images: [Data], fallback: Bool = true, _ ask: (any Judgment) async throws -> T) async throws -> (judge: any Judgment, answer: T) {
-        let pool = fallback ? judges : dedicatedJudges
+    private func judging<T>(images: [Data], from pool: Judges = .any, _ ask: (any Judgment) async throws -> T) async throws -> (judge: any Judgment, answer: T) {
+        let pool = switch pool {
+        case .any: judges
+        case .dedicated: dedicatedJudges
+        case .general: Array(judges.dropFirst(dedicatedJudges.count))
+        }
         let candidates = images.isEmpty ? pool : pool.filter(\.seesImages)
         var failure: Error = Unavailable.notReady
         for i in try ready(candidates) {
@@ -321,8 +334,8 @@ public final class Gateway: Sendable {
     /// Whether judging is usable now (search understanding, reranking, topic filtering)
     public var canJudge: Bool { judges.contains(where: \.isReady) }
 
-    /// Whether automatic sorting is usable now: it only accepts dedicated judging providers (see judge's fallback)
-    public var canSort: Bool { dedicatedJudges.contains(where: \.isReady) }
+    /// Whether a dedicated judging provider is usable now: its probabilities can be compared against a line (sorting)
+    public var judgesByProbability: Bool { dedicatedJudges.contains(where: \.isReady) }
 
     /// Usable providers (indexes, in order); throws notReady when none is usable
     private func ready(_ providers: [any Provider]) throws -> [Int] {
