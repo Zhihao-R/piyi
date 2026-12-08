@@ -1,0 +1,195 @@
+diff --git a/Sources/Intelligence/Models/Gateway.swift b/Sources/Intelligence/Models/Gateway.swift
+index 82cf508..8be7047 100644
+--- a/Sources/Intelligence/Models/Gateway.swift
++++ b/Sources/Intelligence/Models/Gateway.swift
+@@ -106,10 +106,21 @@ public struct Verdict: Sendable, Equatable {
+     public var choice: Int
+     /// 0～1
+     public var confidence: Double
++    /// Every option's probability, from a dedicated judge (Jev); nil from a general model, which reports only its pick
++    public var probabilities: [Double]?
+ 
+-    public init(choice: Int, confidence: Double) {
++    public init(choice: Int, confidence: Double, probabilities: [Double]? = nil) {
+         self.choice = choice
+         self.confidence = confidence
++        self.probabilities = probabilities
++    }
++
++    /// For graded options: the grade weighted by probability, so a 「相关」 leaning to 「正是要找的」 sits above one leaning to 「沾点边」; the pick itself without probabilities
++    public var expected: Double {
++        guard let probabilities, !probabilities.isEmpty else { return Double(choice) }
++        let total = probabilities.reduce(0, +)
++        guard total > 0 else { return Double(choice) }
++        return probabilities.enumerated().map { Double($0.offset) * $0.element }.reduce(0, +) / total
+     }
+ 
+     public var yes: Bool { choice == 0 }
+diff --git a/Sources/Intelligence/Models/Jev.swift b/Sources/Intelligence/Models/Jev.swift
+index f9cf0bd..9cac964 100644
+--- a/Sources/Intelligence/Models/Jev.swift
++++ b/Sources/Intelligence/Models/Jev.swift
+@@ -54,6 +54,6 @@ public struct Jev: Judgment {
+             probabilities = levels.indices.map { p[String($0)]?.doubleValue ?? 0 }
+         }
+         guard let best = probabilities.indices.max(by: { probabilities[$0] < probabilities[$1] }) else { throw MalformedReply() }
+-        return Verdict(choice: best, confidence: probabilities[best])
++        return Verdict(choice: best, confidence: probabilities[best], probabilities: probabilities)
+     }
+ }
+diff --git a/Sources/Intelligence/Search/Searcher.swift b/Sources/Intelligence/Search/Searcher.swift
+index e11c6e4..45c261b 100644
+--- a/Sources/Intelligence/Search/Searcher.swift
++++ b/Sources/Intelligence/Search/Searcher.swift
+@@ -269,8 +269,14 @@ public actor Searcher {
+     func rerank(_ found: (shown: [Int64], ranked: [Int64]), for q: Query, least: Int = 2) async -> [Int64] {
+         let order = Dictionary(uniqueKeysWithValues: found.ranked.enumerated().map { ($1, $0) })
+         let choices = await judge(await judgeable(found), for: q)
+-        let kept = choices.filter { $1 >= least && order[$0] != nil }
+-            .sorted { $0.value != $1.value ? $0.value > $1.value : order[$0.key]! < order[$1.key]! }
++        // Within a grade, the one leaning to the grade above comes first: Dieter Rams and 「现代主义建筑」 were both 「相关」 for 「极简主义的产品设计」,
++        // and by rough-search rank Rams came tenth (benchmark round 13). Without probabilities (a general model) rough-search rank decides
++        let kept = choices.filter { $1.choice >= least && order[$0] != nil }
++            .sorted { a, b in
++                if a.value.choice != b.value.choice { return a.value.choice > b.value.choice }
++                if a.value.expected != b.value.expected { return a.value.expected > b.value.expected }
++                return order[a.key]! < order[b.key]!
++            }
+             .map(\.key)
+         return Self.restoring(found.shown, into: kept) { choices[$0] != nil }
+     }
+@@ -295,24 +301,24 @@ public actor Searcher {
+     }
+ 
+     /// Each card's judgment for the last few sentences (finished or in progress). Typing with pauses understands several sentences in turn; each is recorded separately without overwriting
+-    private var judging: [(asked: Asked, tasks: [Int64: Task<[Int64: Int], Never>])] = []
++    private var judging: [(asked: Asked, tasks: [Int64: Task<[Int64: Verdict], Never>])] = []
+ 
+     /// Judge card by card (options in relevance), returned together with earlier judgments for this sentence; ones not judged (timeout, error) are left out.
+     /// Ones in progress are waited on, ones never asked are asked again right away, both at the same time, without queuing
+-    func judge(_ cards: [SearchCard], for q: Query) async -> [Int64: Int] {
++    func judge(_ cards: [SearchCard], for q: Query) async -> [Int64: Verdict] {
+         let asked = Asked(text: q.semantic, visual: q.visual)
+         var tasks = judging.first { $0.asked == asked }?.tasks ?? [:]
+         let missing = cards.filter { tasks[$0.id] == nil }
+         if !missing.isEmpty {
+             let (gateway, files, vector) = (gateway, store.files, await queryVector(q.semantic))
+             let task = Task {
+-                guard let choices = await Self.ask(missing, for: q, closeTo: vector, gateway: gateway, files: files) else { return [Int64: Int]() }
++                guard let choices = await Self.ask(missing, for: q, closeTo: vector, gateway: gateway, files: files) else { return [Int64: Verdict]() }
+                 return Dictionary(uniqueKeysWithValues: zip(missing.map(\.id), choices))
+             }
+             for card in missing { tasks[card.id] = task }
+             judging = [(asked, tasks)] + judging.filter { $0.asked != asked }.prefix(3)
+         }
+-        var known: [Int64: Int] = [:]
++        var known: [Int64: Verdict] = [:]
+         for task in Set(tasks.values) { known.merge(await task.value) { $1 } }
+         // Forget the ones not judged; ask again next time
+         for (i, entry) in judging.enumerated() where entry.asked == asked {
+@@ -323,7 +329,7 @@ public actor Searcher {
+ 
+     /// Ask the model once. Queries that need the image to judge attach small images
+     /// vector: the search's embedding, to pick each long card's closest passage
+-    static func ask(_ cards: [SearchCard], for q: Query, closeTo vector: [Float]? = nil, gateway: Gateway, files: FileStore) async -> [Int]? {
++    static func ask(_ cards: [SearchCard], for q: Query, closeTo vector: [Float]? = nil, gateway: Gateway, files: FileStore) async -> [Verdict]? {
+         var pictures: [Data] = []
+         let items = cards.map { card in
+             // Long content brings its key points (a card about the Tour de France says doping only in its second half, benchmark round 3) and the passage that matched
+@@ -338,7 +344,7 @@ public actor Searcher {
+         let attached = pictures
+         // Seeing images is much slower (4–11 seconds measured): give it a longer time limit. Jev can't see images; with images attached the gateway hands it to a generation model that can
+         return await within(q.visual ? visualTimeout : rerankTimeout) {
+-            try await gateway.judge(each: items, question, about: [("搜索", q.semantic)], images: attached).map(\.choice)
++            try await gateway.judge(each: items, question, about: [("搜索", q.semantic)], images: attached)
+         }
+     }
+ 
+diff --git a/Tests/IntelligenceTests/GatewayTests.swift b/Tests/IntelligenceTests/GatewayTests.swift
+index 0414678..35e9322 100644
+--- a/Tests/IntelligenceTests/GatewayTests.swift
++++ b/Tests/IntelligenceTests/GatewayTests.swift
+@@ -214,11 +214,11 @@ func collectPage(_ store: Store, url: String, body: String = "一段正文") asy
+         #expect(Jev.body(Question("是吗？", .yesNo))["type"] as? String == "noul")
+         #expect(Jev.body(Question("多相关？", .grade(["无关", "相关"])))["criteria"] as? [String] == ["无关", "相关"])
+ 
+-        #expect(try Jev.verdict(["noul": 0.2], for: Question("是吗？", .yesNo)) == Verdict(choice: 1, confidence: 0.8))
++        #expect(try Jev.verdict(["noul": 0.2], for: Question("是吗？", .yesNo)) == Verdict(choice: 1, confidence: 0.8, probabilities: [0.2, 0.8]))
+         #expect(try Jev.verdict(["choice": "login", "probabilities": ["content": 0.3, "login": 0.7], "confidence": 0.4], for: choice)
+-                == Verdict(choice: 1, confidence: 0.7))
++                == Verdict(choice: 1, confidence: 0.7, probabilities: [0.3, 0.7]))
+         #expect(try Jev.verdict(["probabilities": ["0": 0.1, "1": 0.2, "2": 0.6, "3": 0.1]], for: Question("多相关？", .grade(Searcher.relevance)))
+-                == Verdict(choice: 2, confidence: 0.6))
++                == Verdict(choice: 2, confidence: 0.6, probabilities: [0.1, 0.2, 0.6, 0.1]))
+         #expect(throws: MalformedReply.self) { try Jev.verdict([:], for: choice) }
+     }
+ }
+diff --git a/Tests/IntelligenceTests/SearchBenchTests.swift b/Tests/IntelligenceTests/SearchBenchTests.swift
+index 55699d1..f329a22 100644
+--- a/Tests/IntelligenceTests/SearchBenchTests.swift
++++ b/Tests/IntelligenceTests/SearchBenchTests.swift
+@@ -392,8 +392,11 @@ final class JudgeCache: Sendable {
+         answers = Mutex((try? JSONDecoder().decode([String: [[Double]]].self, from: Data(contentsOf: file))) ?? [:])
+     }
+ 
+-    func get(_ key: String) -> [Verdict]? { answers.withLock { $0[key] }?.map { Verdict(choice: Int($0[0]), confidence: $0[1]) } }
+-    func set(_ key: String, _ v: [Verdict]) { answers.withLock { $0[key] = v.map { [Double($0.choice), $0.confidence] } } }
++    /// Stored as [choice, confidence, probabilities...]; answers saved before round 13 have no probabilities
++    func get(_ key: String) -> [Verdict]? {
++        answers.withLock { $0[key] }?.map { Verdict(choice: Int($0[0]), confidence: $0[1], probabilities: $0.count > 2 ? Array($0.dropFirst(2)) : nil) }
++    }
++    func set(_ key: String, _ v: [Verdict]) { answers.withLock { $0[key] = v.map { [Double($0.choice), $0.confidence] + ($0.probabilities ?? []) } } }
+ 
+     func save() throws {
+         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+@@ -441,7 +444,9 @@ struct Cached: Judgment {
+             return v
+         }
+         let keys = items.map { key(base + [$0], images: []) }
+-        let known = keys.map { cache.get($0)?.first }
++        // Graded answers from Jev saved before round 13 lack probabilities, which reranking now orders by: ask those again
++        let graded = if case .grade = question.answers { inner.name.contains("Jev") } else { false }
++        let known = keys.map { cache.get($0)?.first.flatMap { graded && $0.probabilities == nil ? nil : $0 } }
+         let missing = items.indices.filter { known[$0] == nil }
+         guard !missing.isEmpty else { return known.map { $0! } }
+         let fresh = try await inner.judge(each: missing.map { items[$0] }, question, about: facts, images: [])
+diff --git a/Tests/IntelligenceTests/SearchTests.swift b/Tests/IntelligenceTests/SearchTests.swift
+index 9b7422d..ce60f57 100644
+--- a/Tests/IntelligenceTests/SearchTests.swift
++++ b/Tests/IntelligenceTests/SearchTests.swift
+@@ -259,13 +259,15 @@ struct BrokenCloud: Generation {
+ struct GradingJudge: Judgment {
+     let name = "假精排", isReady = true, seesImages = false, sureEnough = 0.5
+     var grades: [String: Int]
++    /// Probabilities per option for some cards, as Jev gives them
++    var leaning: [String: [Double]] = [:]
+ 
+     func judge(_ facts: Facts, _ questions: [Question], images: [Data]) async throws -> [Verdict] {
+         questions.map { _ in Verdict(choice: 0, confidence: 0.9) }
+     }
+ 
+     func judge(each items: [String], _ question: Question, about facts: Facts, images: [Data]) async throws -> [Verdict] {
+-        items.map { Verdict(choice: grades[$0] ?? 0, confidence: 0.9) }
++        items.map { Verdict(choice: grades[$0] ?? 0, confidence: 0.9, probabilities: leaning[$0]) }
+     }
+ }
+ 
+@@ -310,6 +312,18 @@ struct GradingJudge: Judgment {
+         #expect(batches[1] == [1, 3])
+     }
+ 
++    /// Within the same grade, the card leaning to the grade above comes first, whatever its rough-search rank
++    @Test func leaningUpOrdersWithinAGrade() async throws {
++        let searcher = Searcher(store: try temporaryStore(), gateway: Gateway(embedder: FakeLocalEmbedder(), generators: [], judges: [
++            GradingJudge(grades: ["卡1": 2, "卡2": 2], leaning: ["卡1": [0.1, 0.5, 0.4, 0], "卡2": [0, 0, 0.6, 0.4]])]))
++        await searcher.replaceCards((1...2).map {
++            SearchCard(id: $0, kind: .text, collectedAt: .now, text: "海报", colors: nil, vector: $0 == 1 ? [0, 1, 0] : [0, 0.9, 0.1], brief: "卡\($0)")
++        })
++        #expect(await searcher.find(Self.query, online: true) == [2, 1])
++        #expect(Verdict(choice: 2, confidence: 0.6, probabilities: [0, 0, 0.6, 0.4]).expected - 2.4 < 1e-9)
++        #expect(Verdict(choice: 2, confidence: 0.6).expected == 2)
++    }
++
+     /// Offline: only the on-device batch
+     @Test func offlineGivesLocalOnly() async throws {
+         let searcher = try await Self.searcher(grades: ["卡3": 3])

@@ -269,8 +269,14 @@ public actor Searcher {
     func rerank(_ found: (shown: [Int64], ranked: [Int64]), for q: Query, least: Int = 2) async -> [Int64] {
         let order = Dictionary(uniqueKeysWithValues: found.ranked.enumerated().map { ($1, $0) })
         let choices = await judge(await judgeable(found), for: q)
-        let kept = choices.filter { $1 >= least && order[$0] != nil }
-            .sorted { $0.value != $1.value ? $0.value > $1.value : order[$0.key]! < order[$1.key]! }
+        // Within a grade, the one leaning to the grade above comes first: Dieter Rams and 「现代主义建筑」 were both 「相关」 for 「极简主义的产品设计」,
+        // and by rough-search rank Rams came tenth (benchmark round 13). Without probabilities (a general model) rough-search rank decides
+        let kept = choices.filter { $1.choice >= least && order[$0] != nil }
+            .sorted { a, b in
+                if a.value.choice != b.value.choice { return a.value.choice > b.value.choice }
+                if a.value.expected != b.value.expected { return a.value.expected > b.value.expected }
+                return order[a.key]! < order[b.key]!
+            }
             .map(\.key)
         return Self.restoring(found.shown, into: kept) { choices[$0] != nil }
     }
@@ -295,24 +301,24 @@ public actor Searcher {
     }
 
     /// Each card's judgment for the last few sentences (finished or in progress). Typing with pauses understands several sentences in turn; each is recorded separately without overwriting
-    private var judging: [(asked: Asked, tasks: [Int64: Task<[Int64: Int], Never>])] = []
+    private var judging: [(asked: Asked, tasks: [Int64: Task<[Int64: Verdict], Never>])] = []
 
     /// Judge card by card (options in relevance), returned together with earlier judgments for this sentence; ones not judged (timeout, error) are left out.
     /// Ones in progress are waited on, ones never asked are asked again right away, both at the same time, without queuing
-    func judge(_ cards: [SearchCard], for q: Query) async -> [Int64: Int] {
+    func judge(_ cards: [SearchCard], for q: Query) async -> [Int64: Verdict] {
         let asked = Asked(text: q.semantic, visual: q.visual)
         var tasks = judging.first { $0.asked == asked }?.tasks ?? [:]
         let missing = cards.filter { tasks[$0.id] == nil }
         if !missing.isEmpty {
             let (gateway, files, vector) = (gateway, store.files, await queryVector(q.semantic))
             let task = Task {
-                guard let choices = await Self.ask(missing, for: q, closeTo: vector, gateway: gateway, files: files) else { return [Int64: Int]() }
+                guard let choices = await Self.ask(missing, for: q, closeTo: vector, gateway: gateway, files: files) else { return [Int64: Verdict]() }
                 return Dictionary(uniqueKeysWithValues: zip(missing.map(\.id), choices))
             }
             for card in missing { tasks[card.id] = task }
             judging = [(asked, tasks)] + judging.filter { $0.asked != asked }.prefix(3)
         }
-        var known: [Int64: Int] = [:]
+        var known: [Int64: Verdict] = [:]
         for task in Set(tasks.values) { known.merge(await task.value) { $1 } }
         // Forget the ones not judged; ask again next time
         for (i, entry) in judging.enumerated() where entry.asked == asked {
@@ -323,7 +329,7 @@ public actor Searcher {
 
     /// Ask the model once. Queries that need the image to judge attach small images
     /// vector: the search's embedding, to pick each long card's closest passage
-    static func ask(_ cards: [SearchCard], for q: Query, closeTo vector: [Float]? = nil, gateway: Gateway, files: FileStore) async -> [Int]? {
+    static func ask(_ cards: [SearchCard], for q: Query, closeTo vector: [Float]? = nil, gateway: Gateway, files: FileStore) async -> [Verdict]? {
         var pictures: [Data] = []
         let items = cards.map { card in
             // Long content brings its key points (a card about the Tour de France says doping only in its second half, benchmark round 3) and the passage that matched
@@ -338,7 +344,7 @@ public actor Searcher {
         let attached = pictures
         // Seeing images is much slower (4–11 seconds measured): give it a longer time limit. Jev can't see images; with images attached the gateway hands it to a generation model that can
         return await within(q.visual ? visualTimeout : rerankTimeout) {
-            try await gateway.judge(each: items, question, about: [("搜索", q.semantic)], images: attached).map(\.choice)
+            try await gateway.judge(each: items, question, about: [("搜索", q.semantic)], images: attached)
         }
     }
 

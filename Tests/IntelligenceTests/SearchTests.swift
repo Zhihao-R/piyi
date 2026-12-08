@@ -259,13 +259,15 @@ struct BrokenCloud: Generation {
 struct GradingJudge: Judgment {
     let name = "假精排", isReady = true, seesImages = false, sureEnough = 0.5
     var grades: [String: Int]
+    /// Probabilities per option for some cards, as Jev gives them
+    var leaning: [String: [Double]] = [:]
 
     func judge(_ facts: Facts, _ questions: [Question], images: [Data]) async throws -> [Verdict] {
         questions.map { _ in Verdict(choice: 0, confidence: 0.9) }
     }
 
     func judge(each items: [String], _ question: Question, about facts: Facts, images: [Data]) async throws -> [Verdict] {
-        items.map { Verdict(choice: grades[$0] ?? 0, confidence: 0.9) }
+        items.map { Verdict(choice: grades[$0] ?? 0, confidence: 0.9, probabilities: leaning[$0]) }
     }
 }
 
@@ -308,6 +310,18 @@ struct GradingJudge: Judgment {
         #expect(batches.count == 2)
         #expect(Set(batches[0]) == [1, 2])
         #expect(batches[1] == [1, 3])
+    }
+
+    /// Within the same grade, the card leaning to the grade above comes first, whatever its rough-search rank
+    @Test func leaningUpOrdersWithinAGrade() async throws {
+        let searcher = Searcher(store: try temporaryStore(), gateway: Gateway(embedder: FakeLocalEmbedder(), generators: [], judges: [
+            GradingJudge(grades: ["卡1": 2, "卡2": 2], leaning: ["卡1": [0.1, 0.5, 0.4, 0], "卡2": [0, 0, 0.6, 0.4]])]))
+        await searcher.replaceCards((1...2).map {
+            SearchCard(id: $0, kind: .text, collectedAt: .now, text: "海报", colors: nil, vector: $0 == 1 ? [0, 1, 0] : [0, 0.9, 0.1], brief: "卡\($0)")
+        })
+        #expect(await searcher.find(Self.query, online: true) == [2, 1])
+        #expect(Verdict(choice: 2, confidence: 0.6, probabilities: [0, 0, 0.6, 0.4]).expected - 2.4 < 1e-9)
+        #expect(Verdict(choice: 2, confidence: 0.6).expected == 2)
     }
 
     /// Offline: only the on-device batch

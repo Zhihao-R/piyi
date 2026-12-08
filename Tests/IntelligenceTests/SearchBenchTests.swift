@@ -392,8 +392,11 @@ final class JudgeCache: Sendable {
         answers = Mutex((try? JSONDecoder().decode([String: [[Double]]].self, from: Data(contentsOf: file))) ?? [:])
     }
 
-    func get(_ key: String) -> [Verdict]? { answers.withLock { $0[key] }?.map { Verdict(choice: Int($0[0]), confidence: $0[1]) } }
-    func set(_ key: String, _ v: [Verdict]) { answers.withLock { $0[key] = v.map { [Double($0.choice), $0.confidence] } } }
+    /// Stored as [choice, confidence, probabilities...]; answers saved before round 13 have no probabilities
+    func get(_ key: String) -> [Verdict]? {
+        answers.withLock { $0[key] }?.map { Verdict(choice: Int($0[0]), confidence: $0[1], probabilities: $0.count > 2 ? Array($0.dropFirst(2)) : nil) }
+    }
+    func set(_ key: String, _ v: [Verdict]) { answers.withLock { $0[key] = v.map { [Double($0.choice), $0.confidence] + ($0.probabilities ?? []) } } }
 
     func save() throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -441,7 +444,9 @@ struct Cached: Judgment {
             return v
         }
         let keys = items.map { key(base + [$0], images: []) }
-        let known = keys.map { cache.get($0)?.first }
+        // Graded answers from Jev saved before round 13 lack probabilities, which reranking now orders by: ask those again
+        let graded = if case .grade = question.answers { inner.name.contains("Jev") } else { false }
+        let known = keys.map { cache.get($0)?.first.flatMap { graded && $0.probabilities == nil ? nil : $0 } }
         let missing = items.indices.filter { known[$0] == nil }
         guard !missing.isEmpty else { return known.map { $0! } }
         let fresh = try await inner.judge(each: missing.map { items[$0] }, question, about: facts, images: [])

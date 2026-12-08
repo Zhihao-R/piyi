@@ -214,11 +214,11 @@ func collectPage(_ store: Store, url: String, body: String = "一段正文") asy
         #expect(Jev.body(Question("是吗？", .yesNo))["type"] as? String == "noul")
         #expect(Jev.body(Question("多相关？", .grade(["无关", "相关"])))["criteria"] as? [String] == ["无关", "相关"])
 
-        #expect(try Jev.verdict(["noul": 0.2], for: Question("是吗？", .yesNo)) == Verdict(choice: 1, confidence: 0.8))
+        #expect(try Jev.verdict(["noul": 0.2], for: Question("是吗？", .yesNo)) == Verdict(choice: 1, confidence: 0.8, probabilities: [0.2, 0.8]))
         #expect(try Jev.verdict(["choice": "login", "probabilities": ["content": 0.3, "login": 0.7], "confidence": 0.4], for: choice)
-                == Verdict(choice: 1, confidence: 0.7))
+                == Verdict(choice: 1, confidence: 0.7, probabilities: [0.3, 0.7]))
         #expect(try Jev.verdict(["probabilities": ["0": 0.1, "1": 0.2, "2": 0.6, "3": 0.1]], for: Question("多相关？", .grade(Searcher.relevance)))
-                == Verdict(choice: 2, confidence: 0.6))
+                == Verdict(choice: 2, confidence: 0.6, probabilities: [0.1, 0.2, 0.6, 0.1]))
         #expect(throws: MalformedReply.self) { try Jev.verdict([:], for: choice) }
     }
 }

@@ -106,10 +106,21 @@ public struct Verdict: Sendable, Equatable {
     public var choice: Int
     /// 0～1
     public var confidence: Double
+    /// Every option's probability, from a dedicated judge (Jev); nil from a general model, which reports only its pick
+    public var probabilities: [Double]?
 
-    public init(choice: Int, confidence: Double) {
+    public init(choice: Int, confidence: Double, probabilities: [Double]? = nil) {
         self.choice = choice
         self.confidence = confidence
+        self.probabilities = probabilities
+    }
+
+    /// For graded options: the grade weighted by probability, so a 「相关」 leaning to 「正是要找的」 sits above one leaning to 「沾点边」; the pick itself without probabilities
+    public var expected: Double {
+        guard let probabilities, !probabilities.isEmpty else { return Double(choice) }
+        let total = probabilities.reduce(0, +)
+        guard total > 0 else { return Double(choice) }
+        return probabilities.enumerated().map { Double($0.offset) * $0.element }.reduce(0, +) / total
     }
 
     public var yes: Bool { choice == 0 }

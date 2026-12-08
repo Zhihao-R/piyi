@@ -54,6 +54,6 @@ public struct Jev: Judgment {
             probabilities = levels.indices.map { p[String($0)]?.doubleValue ?? 0 }
         }
         guard let best = probabilities.indices.max(by: { probabilities[$0] < probabilities[$1] }) else { throw MalformedReply() }
-        return Verdict(choice: best, confidence: probabilities[best])
+        return Verdict(choice: best, confidence: probabilities[best], probabilities: probabilities)
     }
 }
