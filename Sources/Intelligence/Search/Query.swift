@@ -47,6 +47,18 @@ public struct Query: Equatable, Sendable {
     public var scope: Scope = .all
     /// Needs the image to judge ("a man who looks like a dog"): attach thumbnails during reranking
     public var visual = false
+    /// Images only because the model guessed so, not because the sentence or a filter button said so
+    public var imagesGuessed = false
+
+    /// The same search over every kind, when images only was a guess: images only finds nothing in a library with pages about street photographers
+    /// but no street photos (benchmark round 12). Dropping the guess for every search cost the visual queries more than it saved
+    public var widened: Query? {
+        guard imagesGuessed else { return nil }
+        var q = self
+        q.kinds = []
+        q.imagesGuessed = false
+        return q
+    }
 
     public init(text: String) { self.text = text }
 
@@ -134,7 +146,10 @@ public enum QueryRules {
         q.visual = judged?.visual ?? false
         // A type the model names with no type word in the sentence is usually the topic, not the kind of card: 「电影」 (films) meant web pages about films,
         // filtered down to videos it found none (benchmark round 2). Only images are kept: a search that must look at the picture, or names its main color, can only mean images
-        if let kind = judged?.kind, q.kinds.isEmpty, kind == .image, q.visual || !q.colors.isEmpty { q.kinds = [kind] }
+        if let kind = judged?.kind, q.kinds.isEmpty, filters.kinds.isEmpty, kind == .image, q.visual || !q.colors.isEmpty {
+            q.kinds = [kind]
+            q.imagesGuessed = true
+        }
         q.kinds.formUnion(filters.kinds)
 
         // When only color words and connectives are left (「和」 in 「视频和文档」, videos and documents), skip semantics and filter by color and type only

@@ -235,7 +235,9 @@ public actor Searcher {
     public func find(_ q: Query, online: Bool) async -> [Int64] {
         let found = await coarse(q)
         guard await refines(q, online: online) else { return found.shown }
-        return Array(await rerank(found, for: q).prefix(Ranking.maxResults))
+        let kept = Array(await rerank(found, for: q).prefix(Ranking.maxResults))
+        if kept.isEmpty, let wide = q.widened { return await find(wide, online: online) }
+        return kept
     }
 
     /// Find cards, delivering results in batches, with the view moving only when the set of cards changes: the local rough search comes first; when cloud reranking returns,

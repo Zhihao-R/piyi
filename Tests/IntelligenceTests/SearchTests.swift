@@ -51,6 +51,17 @@ import Foundation
         let video = QueryRules.parse("视频网站怎么赚钱", judged: QueryRules.Judged(intent: .find, timed: false, kind: nil, color: nil, visual: false))
         #expect(video.kinds.isEmpty && video.semantic.contains("视频"))
     }
+
+    /// Images only that the model guessed can be widened to every kind; images only from a word in the sentence or a filter button can't
+    @Test func guessedImagesCanWiden() {
+        let guess = QueryRules.Judged(intent: .find, timed: false, kind: .image, color: nil, visual: true)
+        let street = QueryRules.parse("black and white street photography", judged: guess)
+        #expect(street.kinds == [.image] && street.widened?.kinds.isEmpty == true && street.widened?.widened == nil)
+        #expect(QueryRules.parse("街拍的图片", judged: guess).widened == nil)
+        var filters = Filters()
+        filters.kinds = [.image]
+        #expect(QueryRules.parse("街拍", filters: filters, judged: guess).widened == nil)
+    }
 }
 
 /// Cases that would slip through

@@ -1,0 +1,91 @@
+diff --git a/Sources/Intelligence/Search/Query.swift b/Sources/Intelligence/Search/Query.swift
+index bde9402..1399031 100644
+--- a/Sources/Intelligence/Search/Query.swift
++++ b/Sources/Intelligence/Search/Query.swift
+@@ -47,6 +47,18 @@ public struct Query: Equatable, Sendable {
+     public var scope: Scope = .all
+     /// Needs the image to judge ("a man who looks like a dog"): attach thumbnails during reranking
+     public var visual = false
++    /// Images only because the model guessed so, not because the sentence or a filter button said so
++    public var imagesGuessed = false
++
++    /// The same search over every kind, when images only was a guess: images only finds nothing in a library with pages about street photographers
++    /// but no street photos (benchmark round 12). Dropping the guess for every search cost the visual queries more than it saved
++    public var widened: Query? {
++        guard imagesGuessed else { return nil }
++        var q = self
++        q.kinds = []
++        q.imagesGuessed = false
++        return q
++    }
+ 
+     public init(text: String) { self.text = text }
+ 
+@@ -134,7 +146,10 @@ public enum QueryRules {
+         q.visual = judged?.visual ?? false
+         // A type the model names with no type word in the sentence is usually the topic, not the kind of card: 「电影」 (films) meant web pages about films,
+         // filtered down to videos it found none (benchmark round 2). Only images are kept: a search that must look at the picture, or names its main color, can only mean images
+-        if let kind = judged?.kind, q.kinds.isEmpty, kind == .image, q.visual || !q.colors.isEmpty { q.kinds = [kind] }
++        if let kind = judged?.kind, q.kinds.isEmpty, filters.kinds.isEmpty, kind == .image, q.visual || !q.colors.isEmpty {
++            q.kinds = [kind]
++            q.imagesGuessed = true
++        }
+         q.kinds.formUnion(filters.kinds)
+ 
+         // When only color words and connectives are left (「和」 in 「视频和文档」, videos and documents), skip semantics and filter by color and type only
+diff --git a/Sources/Intelligence/Search/Searcher.swift b/Sources/Intelligence/Search/Searcher.swift
+index 22cea38..e11c6e4 100644
+--- a/Sources/Intelligence/Search/Searcher.swift
++++ b/Sources/Intelligence/Search/Searcher.swift
+@@ -235,7 +235,9 @@ public actor Searcher {
+     public func find(_ q: Query, online: Bool) async -> [Int64] {
+         let found = await coarse(q)
+         guard await refines(q, online: online) else { return found.shown }
+-        return Array(await rerank(found, for: q).prefix(Ranking.maxResults))
++        let kept = Array(await rerank(found, for: q).prefix(Ranking.maxResults))
++        if kept.isEmpty, let wide = q.widened { return await find(wide, online: online) }
++        return kept
+     }
+ 
+     /// Find cards, delivering results in batches, with the view moving only when the set of cards changes: the local rough search comes first; when cloud reranking returns,
+diff --git a/Sources/Piyi/SearchModel.swift b/Sources/Piyi/SearchModel.swift
+index 5fe1826..5416bf9 100644
+--- a/Sources/Piyi/SearchModel.swift
++++ b/Sources/Piyi/SearchModel.swift
+@@ -151,6 +151,14 @@ final class SearchModel {
+                     guard request == mine else { return }
+                     await gather(cards, replacing: &gathered, request: mine)
+                 }
++                // Images only was the model's guess and found nothing: search every kind, and the type button stops saying images
++                if gathered.isEmpty, let wide = q.widened {
++                    parsed = wide
++                    for await cards in searcher.finding(wide, online: online, over: gathered) {
++                        guard request == mine else { return }
++                        await gather(cards, replacing: &gathered, request: mine)
++                    }
++                }
+                 if gathered.isEmpty { notFound(mine) }
+             case .inspire:
+                 panel = Panel(kind: .inspire, text: nil)
+diff --git a/Tests/IntelligenceTests/SearchTests.swift b/Tests/IntelligenceTests/SearchTests.swift
+index aac5764..9b7422d 100644
+--- a/Tests/IntelligenceTests/SearchTests.swift
++++ b/Tests/IntelligenceTests/SearchTests.swift
+@@ -51,6 +51,17 @@ import Foundation
+         let video = QueryRules.parse("视频网站怎么赚钱", judged: QueryRules.Judged(intent: .find, timed: false, kind: nil, color: nil, visual: false))
+         #expect(video.kinds.isEmpty && video.semantic.contains("视频"))
+     }
++
++    /// Images only that the model guessed can be widened to every kind; images only from a word in the sentence or a filter button can't
++    @Test func guessedImagesCanWiden() {
++        let guess = QueryRules.Judged(intent: .find, timed: false, kind: .image, color: nil, visual: true)
++        let street = QueryRules.parse("black and white street photography", judged: guess)
++        #expect(street.kinds == [.image] && street.widened?.kinds.isEmpty == true && street.widened?.widened == nil)
++        #expect(QueryRules.parse("街拍的图片", judged: guess).widened == nil)
++        var filters = Filters()
++        filters.kinds = [.image]
++        #expect(QueryRules.parse("街拍", filters: filters, judged: guess).widened == nil)
++    }
+ }
+ 
+ /// Cases that would slip through

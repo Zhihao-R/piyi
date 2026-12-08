@@ -151,6 +151,14 @@ final class SearchModel {
                     guard request == mine else { return }
                     await gather(cards, replacing: &gathered, request: mine)
                 }
+                // Images only was the model's guess and found nothing: search every kind, and the type button stops saying images
+                if gathered.isEmpty, let wide = q.widened {
+                    parsed = wide
+                    for await cards in searcher.finding(wide, online: online, over: gathered) {
+                        guard request == mine else { return }
+                        await gather(cards, replacing: &gathered, request: mine)
+                    }
+                }
                 if gathered.isEmpty { notFound(mine) }
             case .inspire:
                 panel = Panel(kind: .inspire, text: nil)
