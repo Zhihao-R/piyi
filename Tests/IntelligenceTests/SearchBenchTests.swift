@@ -224,7 +224,7 @@ import Synchronization
         for key in parts[1].split(separator: ",").map(String.init) {
             guard let i = entries.firstIndex(where: { $0.key == key }) else { continue }
             let card = Self.searchCard(Self.card(entries[i], id: Int64(i + 1)))
-            print("\(key)：\(card.brief)\n  要点：\(card.points ?? "无")\n  段落：\(Searcher.passage(in: card.text, for: q.tokens) ?? "无")")
+            print("\(key)：\(card.brief)\n  要点：\(card.points ?? "无")\n  字面最接近的段落：\(Searcher.passage(in: card.text, for: q.tokens) ?? "无")（意思最接近的那段要有向量，这里不算）")
         }
     }
 

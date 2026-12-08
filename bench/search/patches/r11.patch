@@ -1,0 +1,214 @@
+diff --git a/Sources/Intelligence/Search/Ranking.swift b/Sources/Intelligence/Search/Ranking.swift
+index 5cf216f..090291b 100644
+--- a/Sources/Intelligence/Search/Ranking.swift
++++ b/Sources/Intelligence/Search/Ranking.swift
+@@ -20,6 +20,8 @@ public struct SearchCard: Sendable {
+     public var points: String?
+     /// Embeddings of passages of a long text beyond its opening, one per stretch of about 400 characters: a card scores by its best passage when that beats the card as a whole
+     public var passages: [[Float]] = []
++    /// The text of each passage, in the same order: reranking shows the one closest to the search
++    public var passageTexts: [String] = []
+ 
+     public init(id: Int64, kind: Kind, collectedAt: Date, text: String, colors: [ColorName: Float]?, vector: [Float]?,
+                 boards: Set<Int64> = [], brief: String = "", cover: String? = nil, points: String? = nil) {
+diff --git a/Sources/Intelligence/Search/Searcher.swift b/Sources/Intelligence/Search/Searcher.swift
+index ac2dad5..22cea38 100644
+--- a/Sources/Intelligence/Search/Searcher.swift
++++ b/Sources/Intelligence/Search/Searcher.swift
+@@ -23,6 +23,7 @@ public actor Searcher {
+     private func markStale() {
+         stale = true
+         judging = []
++        lastQuery = nil
+     }
+ 
+     /// For tests: swap in a set of cards directly, without reading the library
+@@ -60,6 +61,8 @@ public actor Searcher {
+         // Passage vectors are stored end to end, each as long as the card's own
+         if let vector, !vector.isEmpty, let passages = row.passages.map(Self.floats) {
+             found.passages = stride(from: 0, to: passages.count - vector.count + 1, by: vector.count).map { Array(passages[$0..<$0 + vector.count]) }
++            let texts = Prompt.passages(card)
++            if texts.count == found.passages.count { found.passageTexts = texts }
+         }
+         return found
+     }
+@@ -77,10 +80,33 @@ public actor Searcher {
+         return brief
+     }
+ 
+-    /// The passage of a long text that shares the most words with the search, for reranking: the line the card's brief and key points don't reach
++    /// The passage of a long text closest in meaning to the search, for reranking: the one rough search matched, which the card's brief and key points don't reach.
++    /// Picking by shared words chose the wrong stretch: for 「电动车的超级充电网络」 a line on Malaysia's charging network rather than the section on Superchargers (benchmark round 11)
++    static func closest(_ card: SearchCard, to vector: [Float]?, limit: Int = 400) -> String? {
++        guard let vector, !card.passageTexts.isEmpty else { return nil }
++        let best = card.passages.indices.max { dot(vector, card.passages[$0]) < dot(vector, card.passages[$1]) }!
++        return String(card.passageTexts[best].replacingOccurrences(of: "\n", with: " ").prefix(limit))
++    }
++
++    /// Passages shown to reranking: the closest in meaning, and the one sharing the most words when it's elsewhere. Each catches what the other misses:
++    /// meaning finds the stretch about the thing, shared words find a name mentioned once (benchmark round 11: meaning alone lost a held-out question that words had)
++    static func passages(_ card: SearchCard, for q: Query, closeTo vector: [Float]?) -> [String] {
++        let close = closest(card, to: vector)
++        guard let (line, shared) = sharing(card.text, q.tokens) else { return close.map { [$0] } ?? [] }
++        guard let close else { return [shared] }
++        // card.text is lowercased
++        return close.lowercased().contains(line) ? [close] : [close, shared]
++    }
++
++    /// The passage of a long text that shares the most words with the search
+     /// (「欧亚隧道」, the tunnel joining Europe and Asia, is a heading deep inside the article on Istanbul). Words are weighted by length, single characters don't count;
+     /// at least two words' worth must match, and only text beyond the opening the brief already carries is looked at. nil when nothing matches well enough
+     static func passage(in text: String, for tokens: [String], limit: Int = 160) -> String? {
++        sharing(text, tokens, limit: limit)?.passage
++    }
++
++    /// The best-matching line and the passage it starts
++    private static func sharing(_ text: String, _ tokens: [String], limit: Int = 160) -> (line: String, passage: String)? {
+         let words = Set(tokens.filter { $0.count >= 2 })
+         guard !words.isEmpty, text.count > 600 else { return nil }
+         let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+@@ -89,7 +115,7 @@ public actor Searcher {
+         // The line itself and what follows it, up to the limit: a heading alone says little
+         var out = ""
+         for line in lines[best...] where out.count < limit { out += (out.isEmpty ? "" : " ") + line }
+-        return String(out.prefix(limit))
++        return (lines[best], String(out.prefix(limit)))
+     }
+ 
+     /// Key points as one line for reranking: the note line in front (「仅根据简介」) dropped, points joined, at most 300 characters
+@@ -177,11 +203,22 @@ public actor Searcher {
+     /// Rough search: embedding and literal scores together, cut by threshold
+     public func coarse(_ q: Query) async -> (shown: [Int64], ranked: [Int64]) {
+         let cards = await snapshot()
+-        let vector = q.semantic.isEmpty ? nil : try? await gateway.embed(q.semantic, as: .query)
++        let vector = await queryVector(q.semantic)
+         let scored = Ranking.scored(cards, q, semantic: vector)
+         return (Ranking.shown(scored, semantic: vector != nil), scored.map(\.id))
+     }
+ 
++    /// The last search's embedding, kept for reranking to pick each long card's closest passage without embedding the sentence again
++    private var lastQuery: (text: String, vector: [Float])?
++
++    func queryVector(_ text: String) async -> [Float]? {
++        guard !text.isEmpty else { return nil }
++        if let lastQuery, lastQuery.text == text { return lastQuery.vector }
++        guard let vector = try? await gateway.embed(text, as: .query) else { return nil }
++        lastQuery = (text, vector)
++        return vector
++    }
++
+     /// Whether cloud reranking follows the rough search: there must be content to find by meaning, and the judge model must be usable
+     private func refines(_ q: Query, online: Bool) async -> Bool {
+         guard !q.semantic.isEmpty else { return false }
+@@ -265,9 +302,9 @@ public actor Searcher {
+         var tasks = judging.first { $0.asked == asked }?.tasks ?? [:]
+         let missing = cards.filter { tasks[$0.id] == nil }
+         if !missing.isEmpty {
+-            let (gateway, files) = (gateway, store.files)
++            let (gateway, files, vector) = (gateway, store.files, await queryVector(q.semantic))
+             let task = Task {
+-                guard let choices = await Self.ask(missing, for: q, gateway: gateway, files: files) else { return [Int64: Int]() }
++                guard let choices = await Self.ask(missing, for: q, closeTo: vector, gateway: gateway, files: files) else { return [Int64: Int]() }
+                 return Dictionary(uniqueKeysWithValues: zip(missing.map(\.id), choices))
+             }
+             for card in missing { tasks[card.id] = task }
+@@ -283,11 +320,12 @@ public actor Searcher {
+     }
+ 
+     /// Ask the model once. Queries that need the image to judge attach small images
+-    static func ask(_ cards: [SearchCard], for q: Query, gateway: Gateway, files: FileStore) async -> [Int]? {
++    /// vector: the search's embedding, to pick each long card's closest passage
++    static func ask(_ cards: [SearchCard], for q: Query, closeTo vector: [Float]? = nil, gateway: Gateway, files: FileStore) async -> [Int]? {
+         var pictures: [Data] = []
+         let items = cards.map { card in
+-            // Long content brings its key points: a card about the Tour de France says doping only in its second half (benchmark round 3)
+-            let brief = card.brief + (card.points.map { "；要点：\($0)" } ?? "") + (passage(in: card.text, for: q.tokens).map { "；相关段落：\($0)" } ?? "")
++            // Long content brings its key points (a card about the Tour de France says doping only in its second half, benchmark round 3) and the passage that matched
++            let brief = card.brief + (card.points.map { "；要点：\($0)" } ?? "") + passages(card, for: q, closeTo: vector).map { "；相关段落：\($0)" }.joined()
+             guard q.visual, pictures.count < Self.pictures, let cover = card.cover, let jpeg = Prompt.glance(cover, files: files) else { return brief }
+             pictures.append(jpeg)
+             return brief + "（附图 \(pictures.count)）"
+diff --git a/Sources/Intelligence/Understanding/Prompt.swift b/Sources/Intelligence/Understanding/Prompt.swift
+index d4251b1..143cda0 100644
+--- a/Sources/Intelligence/Understanding/Prompt.swift
++++ b/Sources/Intelligence/Understanding/Prompt.swift
+@@ -146,6 +146,11 @@ enum Prompt {
+     /// each led by the card's title so a passage knows what it belongs to. Search scores a card by its best passage when that beats the card as a whole,
+     /// so what only the middle of a long article or video says can still be found without a cloud model (benchmark round 8). Empty for short content
+     static func passageTexts(_ card: Card) -> [String] {
++        passages(card).map { "\(card.displayTitle)。\($0)" }
++    }
++
++    /// The passages themselves, without the title: reranking shows the one that matched the search
++    static func passages(_ card: Card) -> [String] {
+         let content = card.text ?? card.fullBody.map(Article.plain) ?? ""
+         guard content.count > 600 else { return [] }
+         var out: [String] = [], current = "", offset = 0
+@@ -156,7 +161,7 @@ enum Prompt {
+             if current.count >= 400 { out.append(String(current.prefix(800))); current = "" }
+         }
+         if current.count >= 80 { out.append(current) }
+-        return out.prefix(maxPassages).map { "\(card.displayTitle)。\($0)" }
++        return Array(out.prefix(maxPassages))
+     }
+ 
+     static func label(_ kind: Kind) -> String {
+diff --git a/Tests/IntelligenceTests/SearchBenchTests.swift b/Tests/IntelligenceTests/SearchBenchTests.swift
+index af6e728..55699d1 100644
+--- a/Tests/IntelligenceTests/SearchBenchTests.swift
++++ b/Tests/IntelligenceTests/SearchBenchTests.swift
+@@ -224,7 +224,7 @@ import Synchronization
+         for key in parts[1].split(separator: ",").map(String.init) {
+             guard let i = entries.firstIndex(where: { $0.key == key }) else { continue }
+             let card = Self.searchCard(Self.card(entries[i], id: Int64(i + 1)))
+-            print("\(key)：\(card.brief)\n  要点：\(card.points ?? "无")\n  段落：\(Searcher.passage(in: card.text, for: q.tokens) ?? "无")")
++            print("\(key)：\(card.brief)\n  要点：\(card.points ?? "无")\n  字面最接近的段落：\(Searcher.passage(in: card.text, for: q.tokens) ?? "无")（意思最接近的那段要有向量，这里不算）")
+         }
+     }
+ 
+diff --git a/Tests/IntelligenceTests/SearchTests.swift b/Tests/IntelligenceTests/SearchTests.swift
+index dd3458a..aac5764 100644
+--- a/Tests/IntelligenceTests/SearchTests.swift
++++ b/Tests/IntelligenceTests/SearchTests.swift
+@@ -185,6 +185,7 @@ import Foundation
+         let cards = Dictionary(uniqueKeysWithValues: try await store.searchRows().map { ($0.card.id!, Searcher.searchCard($0, model: "fake-embedding")) })
+         #expect(cards[long]?.passages.count == 2)
+         #expect(cards[long]?.passages.allSatisfy { $0.count == 3 } == true)
++        #expect(cards[long]?.passageTexts.count == 2 && cards[long]?.passageTexts.first?.hasPrefix("第") == true)
+         #expect(cards[short]?.passages.isEmpty == true)
+         let shortCard = try #require(try await store.card(short))
+         #expect(try await store.vectorBases()[short]?.basis == Understander.basis(Prompt.vectorText(shortCard)))
+@@ -210,6 +211,33 @@ import Foundation
+     }
+ }
+ 
++/// Reranking shows the passage closest in meaning to the search, not the one sharing the most words; without passage embeddings it falls back to shared words
++@Test func rerankShowsClosestPassage() {
++    var card = SearchCard(id: 1, kind: .web, collectedAt: .now, text: "", colors: nil, vector: [1, 1])
++    card.passages = [[1, 0], [0, 1]]
++    card.passageTexts = ["马来西亚的充电网络\n在建", "超级充电站遍布全球"]
++    #expect(Searcher.closest(card, to: [0.1, 0.9]) == "超级充电站遍布全球")
++    #expect(Searcher.closest(card, to: [0.9, 0.1]) == "马来西亚的充电网络 在建")
++    #expect(Searcher.closest(card, to: nil) == nil)
++    card.passageTexts = []
++    #expect(Searcher.closest(card, to: [0.1, 0.9]) == nil)
++}
++
++/// Both passages go to reranking when they differ: the closest in meaning, and the line sharing the most words; one when they're the same stretch
++@Test func rerankShowsBothPassagesWhenTheyDiffer() {
++    let opening = String(repeating: "开头的介绍。", count: 120)
++    let body = [opening, "交通", "欧亚隧道", "马尔马拉铁路", "超级充电站遍布全球，五分钟补充一百公里"].joined(separator: "\n")
++    var card = SearchCard(id: 1, kind: .web, collectedAt: .now, text: body.lowercased(), colors: nil, vector: [1, 1])
++    card.passages = [[1, 0], [0, 1]]
++    card.passageTexts = ["交通\n欧亚隧道\n马尔马拉铁路", "超级充电站遍布全球，五分钟补充一百公里"]
++    var q = Query(text: "马尔马拉 铁路")
++    q.lookFor(q.text)
++    let shared = "马尔马拉铁路 超级充电站遍布全球，五分钟补充一百公里"
++    #expect(Searcher.passages(card, for: q, closeTo: [0, 1]) == ["超级充电站遍布全球，五分钟补充一百公里", shared])
++    #expect(Searcher.passages(card, for: q, closeTo: [1, 0]) == ["交通 欧亚隧道 马尔马拉铁路"])
++    #expect(Searcher.passages(card, for: q, closeTo: nil) == [shared])
++}
++
+ /// A cloud whose generation always fails (as when offline)
+ struct BrokenCloud: Generation {
+     let name = "断网的云端", isReady = true

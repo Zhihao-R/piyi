@@ -20,6 +20,8 @@ public struct SearchCard: Sendable {
     public var points: String?
     /// Embeddings of passages of a long text beyond its opening, one per stretch of about 400 characters: a card scores by its best passage when that beats the card as a whole
     public var passages: [[Float]] = []
+    /// The text of each passage, in the same order: reranking shows the one closest to the search
+    public var passageTexts: [String] = []
 
     public init(id: Int64, kind: Kind, collectedAt: Date, text: String, colors: [ColorName: Float]?, vector: [Float]?,
                 boards: Set<Int64> = [], brief: String = "", cover: String? = nil, points: String? = nil) {

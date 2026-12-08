@@ -185,6 +185,7 @@ import Foundation
         let cards = Dictionary(uniqueKeysWithValues: try await store.searchRows().map { ($0.card.id!, Searcher.searchCard($0, model: "fake-embedding")) })
         #expect(cards[long]?.passages.count == 2)
         #expect(cards[long]?.passages.allSatisfy { $0.count == 3 } == true)
+        #expect(cards[long]?.passageTexts.count == 2 && cards[long]?.passageTexts.first?.hasPrefix("第") == true)
         #expect(cards[short]?.passages.isEmpty == true)
         let shortCard = try #require(try await store.card(short))
         #expect(try await store.vectorBases()[short]?.basis == Understander.basis(Prompt.vectorText(shortCard)))
@@ -208,6 +209,33 @@ import Foundation
         cards[0].passages = []
         #expect(Ranking.scored(cards, q, semantic: [1, 0]).first?.id == 2)
     }
+}
+
+/// Reranking shows the passage closest in meaning to the search, not the one sharing the most words; without passage embeddings it falls back to shared words
+@Test func rerankShowsClosestPassage() {
+    var card = SearchCard(id: 1, kind: .web, collectedAt: .now, text: "", colors: nil, vector: [1, 1])
+    card.passages = [[1, 0], [0, 1]]
+    card.passageTexts = ["马来西亚的充电网络\n在建", "超级充电站遍布全球"]
+    #expect(Searcher.closest(card, to: [0.1, 0.9]) == "超级充电站遍布全球")
+    #expect(Searcher.closest(card, to: [0.9, 0.1]) == "马来西亚的充电网络 在建")
+    #expect(Searcher.closest(card, to: nil) == nil)
+    card.passageTexts = []
+    #expect(Searcher.closest(card, to: [0.1, 0.9]) == nil)
+}
+
+/// Both passages go to reranking when they differ: the closest in meaning, and the line sharing the most words; one when they're the same stretch
+@Test func rerankShowsBothPassagesWhenTheyDiffer() {
+    let opening = String(repeating: "开头的介绍。", count: 120)
+    let body = [opening, "交通", "欧亚隧道", "马尔马拉铁路", "超级充电站遍布全球，五分钟补充一百公里"].joined(separator: "\n")
+    var card = SearchCard(id: 1, kind: .web, collectedAt: .now, text: body.lowercased(), colors: nil, vector: [1, 1])
+    card.passages = [[1, 0], [0, 1]]
+    card.passageTexts = ["交通\n欧亚隧道\n马尔马拉铁路", "超级充电站遍布全球，五分钟补充一百公里"]
+    var q = Query(text: "马尔马拉 铁路")
+    q.lookFor(q.text)
+    let shared = "马尔马拉铁路 超级充电站遍布全球，五分钟补充一百公里"
+    #expect(Searcher.passages(card, for: q, closeTo: [0, 1]) == ["超级充电站遍布全球，五分钟补充一百公里", shared])
+    #expect(Searcher.passages(card, for: q, closeTo: [1, 0]) == ["交通 欧亚隧道 马尔马拉铁路"])
+    #expect(Searcher.passages(card, for: q, closeTo: nil) == [shared])
 }
 
 /// A cloud whose generation always fails (as when offline)

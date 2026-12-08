@@ -146,6 +146,11 @@ enum Prompt {
     /// each led by the card's title so a passage knows what it belongs to. Search scores a card by its best passage when that beats the card as a whole,
     /// so what only the middle of a long article or video says can still be found without a cloud model (benchmark round 8). Empty for short content
     static func passageTexts(_ card: Card) -> [String] {
+        passages(card).map { "\(card.displayTitle)。\($0)" }
+    }
+
+    /// The passages themselves, without the title: reranking shows the one that matched the search
+    static func passages(_ card: Card) -> [String] {
         let content = card.text ?? card.fullBody.map(Article.plain) ?? ""
         guard content.count > 600 else { return [] }
         var out: [String] = [], current = "", offset = 0
@@ -156,7 +161,7 @@ enum Prompt {
             if current.count >= 400 { out.append(String(current.prefix(800))); current = "" }
         }
         if current.count >= 80 { out.append(current) }
-        return out.prefix(maxPassages).map { "\(card.displayTitle)。\($0)" }
+        return Array(out.prefix(maxPassages))
     }
 
     static func label(_ kind: Kind) -> String {
